@@ -11,6 +11,9 @@ const SERVER_DIR = path.join(ROOT, "host");
 const DIST_DIR = path.join(SERVER_DIR, "dist");
 
 async function loadEsbuild() {
+  // Prefer host/node_modules (installed by scripts/host-deps.sh) so builds don't need a global 9remote.
+  const localEsbuild = path.join(SERVER_DIR, "node_modules", "esbuild", "lib", "main.js");
+  if (fs.existsSync(localEsbuild)) return await import(pathToFileURL(localEsbuild).href);
   try {
     return await import("esbuild");
   } catch {

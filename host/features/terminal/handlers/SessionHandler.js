@@ -649,42 +649,11 @@ export function setupSessionHandlers(socket, io, sessions, workspaces, sessionWo
     const joinRows = typeof payload === "object" ? payload?.rows : undefined;
     let session = sessions.get(sessionId);
 
-    // Session gone (daemon killed / restarted, metadata lost) → recreate a fresh PTY in the same tab
-    if (!session && PERSISTENCE_MODE === "daemon" && daemonClient.isConnected()) {
-      try {
-        const autoName = `Term ${sessions.size + 1}`;
-        const cwd = getDefaultCwd(isCodespaces());
-        const { cols, rows } = pickRespawnSize({ lastCols: joinCols, lastRows: joinRows });
-        const created = await daemonClient.createSession(autoName, cols, rows, undefined, sessionId, cwd);
-        if (!created.success) return callback({ success: false, error: created.error });
-        session = { daemon: true, name: autoName, createdAt: Date.now(), cwd: created.cwd, shellId: created.shellId, shellLabel: created.shellLabel, lastCols: cols, lastRows: rows };
-        sessions.set(sessionId, session);
-        saveSessionMetadata(sessions);
-        let shouldPulseWinch = false;
-        if (Number.isInteger(joinCols) && Number.isInteger(joinRows) && joinCols >= 20 && joinRows >= 4) {
-          recordSocketSessionSize(socket, sessionId, joinCols, joinRows);
-          // A socket explicitly joining/rejoining (e.g. mobile returning from background)
-          // becomes the active viewport so the PTY immediately matches its width.
-          session.activeInputSocket = socket;
-          session.activeInputAt = Date.now();
-          if (joinCols !== session.lastCols || joinRows !== session.lastRows) {
-            shouldPulseWinch = true;
-            session.lastCols = joinCols;
-            session.lastRows = joinRows;
-            daemonClient.resizeSession(sessionId, joinCols, joinRows);
-            saveSessionMetadata(sessions);
-          }
-        }
-        const result = await daemonClient.joinSession(sessionId);
-        if (shouldPulseWinch) {
-          daemonClient.resizeSession(sessionId, Math.max(20, joinCols - 1), joinRows);
-          setTimeout(() => daemonClient.resizeSession(sessionId, joinCols, joinRows), 45);
-        }
-        return callback({ success: result.success, name: session.name, cwd: result.cwd || session.cwd, recreated: true, error: result.error });
-      } catch (e) {
-        return callback({ success: false, error: e.message });
-      }
-    }
+    // Unknown id: do NOT spawn a fresh PTY for it. Clients restore panes from their own cache,
+    // so a phone reconnecting with long-closed ids used to mint phantom "Term N" shells in ~
+    // (wrong workspace, one per stale pane). Known sessions lost with the daemon still respawn
+    // below via needsRespawn, keeping id + title + cwd.
+    if (!session) console.log(`[terminal] joinSession for unknown ${String(sessionId).slice(-13)} → not found (no respawn)`);
 
     if (!session) return callback({ success: false, error: "Session not found" });
 

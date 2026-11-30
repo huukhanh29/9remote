@@ -152,7 +152,9 @@ finish_branch() { # on sync/upstream-* with merge committed
   sync_remote
 }
 
-git remote get-url upstream >/dev/null 2>&1 || die "missing remote 'upstream' (git remote add upstream https://github.com/decolua/9remote.git)"
+if [ "$MODE" != pull ]; then
+  git remote get-url upstream >/dev/null 2>&1 || git remote add upstream https://github.com/decolua/9remote.git
+fi
 git config rerere.enabled true
 
 case "$MODE" in

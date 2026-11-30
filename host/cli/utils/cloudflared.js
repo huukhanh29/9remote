@@ -12,6 +12,7 @@ const logger = createLogger("tunnel");
 import { RETRY_CONFIG, SERVER_PORT, PATHS } from "../../lib/constants.js";
 import { probeTunnelOnce } from "./dnsProbe.js";
 import { setLastStatus } from "./tunnelHealth.js";
+import { tunnelPacer, tunnelWatch } from "../tunnel/retryPolicy.js";
 
 // Tunnel-only network probe params (not retry-related)
 const TUNNEL_CONFIG = {
@@ -426,7 +427,8 @@ export async function spawnQuickTunnel(localPort, onUrlUpdate = null, onRestart 
       if (currentChildPid === child.pid) currentChildPid = null;
       try { child.kill("SIGKILL"); } catch {}
       clearPid("cloudflared");
-      reject(new Error("Quick tunnel timed out after 90s"));
+      const tail = lastOutput.trim().split("\n").slice(-3).join(" | ");
+      reject(new Error(`Quick tunnel timed out after 90s${tail ? ` output: ${tail}` : ""}`));
     }, 90000);
 
     const handleLog = (data) => {
@@ -449,6 +451,8 @@ export async function spawnQuickTunnel(localPort, onUrlUpdate = null, onRestart 
         cleanup();
         startNetworkMonitor();
         logger.info(`tunnel ready: ${tunnelUrl}`);
+        tunnelPacer.reset();
+        tunnelWatch.onReady();
         resolve({ child, tunnelUrl });
         return;
       }

@@ -7,6 +7,7 @@ import { getIO } from "../transport/server.js";
 import { broadcast } from "../transport/broadcast.js";
 import { sendPushNotification } from "../features/terminal/pushManager.js";
 import { applyEvent, STATES, TYPE_TO_STATE, setConversationId, getConversation, requestAutoName, scheduleDoneCommit } from "../features/terminal/statusManager.js";
+import { findAgyConversationId } from "../features/terminal/autoResume.js";
 import { sessionIdFromHookPayload, SESSION_ID_RE } from "../features/terminal/agentCatalog.js";
 import { addNotification } from "../features/terminal/notificationManager.js";
 import { onWorkerDone } from "../features/jarvis/jarvisWake.js";
@@ -90,6 +91,24 @@ function commitNotify(params, io, now) {
   sendPushNotification({ ...notification, state });
 }
 
+// agy's hook carries no conversation id; recover it from the presence lock the tab's agy
+// process holds open (Linux /proc only — a no-op elsewhere). Off the request path, and
+// at most one scan per tab per 30s while the tab still has no conversation.
+const agyScanAt = new Map();
+const AGY_SCAN_GAP_MS = 30_000;
+function learnAgyConversation(sessionId) {
+  if (getConversation(sessionId)) return;
+  const now = Date.now();
+  if (now - (agyScanAt.get(sessionId) || 0) < AGY_SCAN_GAP_MS) return;
+  agyScanAt.set(sessionId, now);
+  setImmediate(() => {
+    try {
+      const id = findAgyConversationId(sessionId);
+      if (id) setConversationId(sessionId, "antigravity", id, "hook");
+    } catch {}
+  });
+}
+
 function dispatchNotify(params) {
   const { type, sessionId, tool } = params;
   const now = Date.now();
@@ -99,6 +118,7 @@ function dispatchNotify(params) {
   // The CLI's own conversation id — stored before the broadcast below carries it
   const conversationId = conversationIdFrom(tool, params);
   if (conversationId) setConversationId(sessionId, tool, conversationId, "hook");
+  else if (tool === "antigravity") learnAgyConversation(sessionId);
 
   // A done waits out its debounce window so the next turn's first hook can
   // cancel the flash; every other state commits now (and cancels it — applyEvent).

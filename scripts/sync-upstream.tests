@@ -1,5 +1,6 @@
 # Fast host tests used as the gate by scripts/sync-upstream.sh (all pass on main, ~3s).
 # Not in this list: slow (>10s), hanging (browserUseCases, mdnsResolver, seqStore) or already failing tests.
+host/test/autoResume.test.mjs
 host/test/aiAdoptLogGuard.test.mjs
 host/test/aiAttachment.test.mjs
 host/test/aiDaemonKv.test.mjs
@@ -53,3 +54,4 @@ host/test/tunnelEdgeWatchdog.test.mjs
 host/test/tunnelSweep.test.mjs
 host/test/workspaceE2E.test.mjs
 host/test/claudeProfileHooks.test.mjs
+host/test/tunnelRetryPolicy.test.mjs

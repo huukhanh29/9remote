@@ -12,6 +12,7 @@ import { listAgentSessions, matchLiveSessions, conversationTitle, deleteAgentSes
 import { getLiveConversations, forgetSession, claimResumedConversation, getConversation, getSessionAgent, setSessionAgent } from "../statusManager.js";
 import { setSessionMode, sendTerminalInput, CLEAR_LINE } from "../sessionMode.js";
 import { engineFromAgent } from "../conversationModes.js";
+import { scheduleAutoResume } from "../autoResume.js";
 import { isCodespaces } from "../codespaceManager.js";
 import { broadcast } from "../../../transport/broadcast.js";
 import { isSensitivePath } from "../../fileExplorer/pathGuard.js";
@@ -672,6 +673,7 @@ export function setupSessionHandlers(socket, io, sessions, workspaces, sessionWo
           session.lastCols = cols;
           session.lastRows = rows;
           saveSessionMetadata(sessions);
+          scheduleAutoResume(sessionId, session, (data) => sendTerminalInput(sessionId, session, data));
         }
         let shouldPulseWinch = false;
         if (Number.isInteger(joinCols) && Number.isInteger(joinRows) && joinCols >= 20 && joinRows >= 4) {

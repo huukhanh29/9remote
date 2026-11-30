@@ -1,6 +1,7 @@
 import { spawnQuickTunnel, killCloudflared, hasLiveTunnel } from "../utils/cloudflared.js";
 import { computeDelay, retryForever } from "../utils/backoff.js";
 import { RETRY_CONFIG } from "../../lib/constants.js";
+import { tunnelPacer, tunnelWatch } from "./retryPolicy.js";
 import { createLogger } from "../../lib/logger.js";
 
 const logger = createLogger("tunnel");
@@ -12,8 +13,9 @@ export async function spawnQuickTunnelWithRetry(localPort, onUrlUpdate, onRestar
     try {
       return await spawnQuickTunnel(localPort, onUrlUpdate, onRestart);
     } catch (err) {
-      const delay = computeDelay(RETRY_CONFIG.tunnelSpawn, attempt);
-      logger.warn(`spawn attempt ${attempt} failed: ${err?.message || err} — retry in ${delay}ms`);
+      const { delayMs: delay, rateLimited } = tunnelPacer.next(err, computeDelay(RETRY_CONFIG.tunnelSpawn, attempt));
+      tunnelWatch.onFailure({ err, rateLimited, delayMs: delay });
+      logger.warn(`spawn attempt ${attempt} failed: ${err?.message || err} — retry in ${delay}ms${rateLimited ? " (Cloudflare rate limit)" : ""}`);
       onRetry?.({ attempt, delay });
       await new Promise((r) => setTimeout(r, delay));
     }
@@ -80,6 +82,12 @@ export function startBackgroundTunnelReconnect(localPort, { onUrlUpdate, onResta
     label: "bg-tunnel",
     log: (m) => logger.info(m),
     ctx,
+    // Rate-limit failures wait on the 1/2/5/10/15 min ladder; others keep the exp backoff.
+    delayFor: (attempt, err) => {
+      const { delayMs, rateLimited } = tunnelPacer.next(err, computeDelay(RETRY_CONFIG.tunnelRateLimit, attempt));
+      tunnelWatch.onFailure({ err, rateLimited, delayMs });
+      return delayMs;
+    },
   });
   return ctx;
 }

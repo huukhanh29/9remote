@@ -21,12 +21,11 @@ import { markSubscriptionDisconnected } from "./pushManager.js";
 import { clearNotification } from "./notificationManager.js";
 import { touchWorking, touchOutput, startReaper, getStatuses, getStatus, getConversation, setSessionAgent, getSessionAgent, clearSessionAgent, clearStatus, forgetSession, onAgentChange, restoreConversation, setConversationPersister, onAutoNameRequest, onProcessChange, confirmShellClear, isPendingShellClear, applyEvent, scheduleDoneCommit } from "./statusManager.js";
 import { agentIdFromTitle } from "./agentCatalog.js";
-import { resumeCommand } from "./agentHistory.js";
-import { engineFromAgent } from "./conversationModes.js";
-import { sendTerminalInput, CLEAR_LINE } from "./sessionMode.js";
+import { scheduleAutoResume } from "./autoResume.js";
+import { sendTerminalInput } from "./sessionMode.js";
 import { broadcast, activeProtocols } from "../../transport/broadcast.js";
 import { nextSeq, currentSeq, cacheChunk, clearSession as clearSeqSession } from "./seqStore.js";
-import { AUTO_NAME_DEBOUNCE_MS, OUTPUT_SLICE_BYTES, RESPAWN_RESUME_DELAY_MS } from "./constants.js";
+import { AUTO_NAME_DEBOUNCE_MS, OUTPUT_SLICE_BYTES } from "./constants.js";
 import { createLogger } from "../../lib/logger.js";
 
 const termLogger = createLogger("terminal");
@@ -186,10 +185,7 @@ async function respawnPendingSessions() {
       session.lastCols = cols;
       session.lastRows = rows;
       respawned++;
-      const conv = getConversation(sessionId);
-      const engine = conv && engineFromAgent(conv.agent);
-      const line = engine && conv.id && resumeCommand(engine, conv.id);
-      if (line) setTimeout(() => sendTerminalInput(sessionId, session, `${CLEAR_LINE}${line}\r`), RESPAWN_RESUME_DELAY_MS);
+      scheduleAutoResume(sessionId, session, (data) => sendTerminalInput(sessionId, session, data));
     } catch (e) {
       termLogger.warn(`[respawn] session ${sessionId} failed: ${e.message}`);
     }

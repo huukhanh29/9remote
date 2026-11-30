@@ -7,18 +7,21 @@ export function computeDelay({ strategy, baseMs, maxMs }, attempt) {
 
 // Run task with infinite retry; supports cancellation via shared ctx
 // task: async () => boolean (true = success → stop; false/throw = retry)
-export async function retryForever({ config, task, label = "task", log = () => {}, ctx = {} }) {
+// delayFor(attempt, err): optional override of the next wait (err = last thrown, else undefined)
+export async function retryForever({ config, task, label = "task", log = () => {}, ctx = {}, delayFor }) {
   let attempt = 0;
   while (!ctx.cancelled) {
     attempt++;
+    let lastErr;
     try {
       const ok = await task(attempt);
       if (ok) return true;
     } catch (err) {
+      lastErr = err;
       log(`❌ ${label} attempt ${attempt} error: ${err?.message || err}`);
     }
     if (ctx.cancelled) return false;
-    const delay = computeDelay(config, attempt);
+    const delay = delayFor ? delayFor(attempt, lastErr) : computeDelay(config, attempt);
     log(`🔄 ${label} retry in ${delay}ms (attempt ${attempt})`);
     await new Promise((r) => setTimeout(r, delay));
   }

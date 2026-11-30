@@ -786,7 +786,30 @@ export function setupSessionHandlers(socket, io, sessions, workspaces, sessionWo
   // Peek live seq on visibility change or quiet-tail probe to detect gaps without waiting for new output.
   // Keep this read-only: quietTimer runs on every open client (including background desktop tabs),
   // so resizing the PTY or pulsing SIGWINCH here would ping-pong widths and force TUI redraws/rejoins.
-  socket.on("peekSeq", ({ sessionId } = {}, callback) => {
+  // `reason` (web): "quiet" = idle-tail probe from any visible client, "visible" = this client
+  // was just brought to the foreground, "reconnect" = its carrier came back. A foregrounded
+  // client is where the user is: give it the PTY width (TUIs like Claude/Ink garble when the
+  // viewer is narrower than the PTY). Quiet probes stay read-only to avoid width ping-pong.
+  socket.on("peekSeq", ({ sessionId, reason } = {}, callback) => {
+    const session = sessionId ? sessions.get(sessionId) : null;
+    const peerSize = session ? getSocketSessionSize(socket, sessionId) : null;
+    if (session && peerSize && (peerSize.cols !== session.lastCols || peerSize.rows !== session.lastRows)) {
+      const otherActive =
+        session.activeInputSocket &&
+        session.activeInputSocket !== socket &&
+        session.activeInputSocket.connected !== false &&
+        (Date.now() - (session.activeInputAt || 0)) < 15000;
+      if (reason === "visible" || (reason === "reconnect" && !otherActive)) {
+        session.activeInputAt = Date.now();
+        syncSessionToSocketSize(sessions, socket, sessionId, true);
+      } else if (peerSize.cols < session.lastCols && !otherActive) {
+        // No reason (the 9remote.cc web sends none) or a quiet probe: a viewer narrower than the
+        // PTY sees a wide TUI frame garbled, while a narrow frame still reads fine on a wide
+        // screen. With nobody typing, shrink to this viewer. Probes never grow the PTY, so two
+        // idle viewers cannot ping-pong; growing still happens on input/join of the wider one.
+        syncSessionToSocketSize(sessions, socket, sessionId, true);
+      }
+    }
     callback?.({ seq: currentSeq(sessionId) });
   });
 

@@ -543,7 +543,7 @@ export function useXTerm({ bus: propBus, sessionId, theme, terminalTheme, isVisi
         pendingRecoverRef.current = pendingRecoverRef.current || reason;
         drainPending();
       }, PEEK_TIMEOUT_MS);
-      bus.emit("peekSeq", { sessionId }, (res) => {
+      bus.emit("peekSeq", { sessionId, reason }, (res) => {
         if (gen !== peekGen) return;
         clearTimeout(peekDeadline);
         peekDeadline = null;

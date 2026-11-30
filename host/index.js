@@ -175,6 +175,12 @@ function serveStatic(res, filePath, { frameable = false } = {}) {
         );
         changed = true;
       }
+      // peekSeq carries the recovery reason so the host gives a foregrounded client the PTY width
+      // (see SessionHandler "peekSeq"); `e` is the reason argument in this bundle's runRecover.
+      if (text.includes("eN()},ez.zm),b.emit(\"peekSeq\",{sessionId:s},s=>{")) {
+        text = text.replace('eN()},ez.zm),b.emit("peekSeq",{sessionId:s},s=>{', 'eN()},ez.zm),b.emit("peekSeq",{sessionId:s,reason:e},s=>{');
+        changed = true;
+      }
       if (changed) body = Buffer.from(text, "utf8");
     }
     if (ext === ".html" && filePath.startsWith(WEB_DIST) && !frameable) {

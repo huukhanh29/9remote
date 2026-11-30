@@ -129,11 +129,6 @@ async function pushRenameToConversation(sessions, sessionId, rawName) {
     await ai.renameConversation(name);
     return;
   }
-  const conv = getConversation(sessionId);
-  if (!conv) return;
-  const agentId = engineFromAgent(conv.agent) || conv.agent;
-  const cmd = agentRenameCommand(agentId);
-  if (!cmd) return;
   const session = sessions.get(sessionId);
   // The tracked conversation can outlive its TUI (exit → the shell reading is not
   // confirmed yet), and a live agent's own tool can hold the foreground — only
@@ -141,7 +136,14 @@ async function pushRenameToConversation(sessions, sessionId, rawName) {
   const foreground = session?.daemon && daemonClient.isConnected()
     ? (await daemonClient.listSessions().catch(() => [])).find((s) => s.id === sessionId)?.foregroundProcess
     : session?.pty ? path.basename(session.pty.process || "") : null;
-  if (agentIdFromProcess(foreground) !== agentId) return;
+  const foregroundAgent = agentIdFromProcess(foreground);
+  // A tracked conversation names the agent; without one (agy hooks report no conversation id,
+  // a Claude profile without hooks) the agent TUI in front is enough to know what to type.
+  const conv = getConversation(sessionId);
+  const agentId = conv ? (engineFromAgent(conv.agent) || conv.agent) : foregroundAgent;
+  if (!agentId || foregroundAgent !== agentId) return;
+  const cmd = agentRenameCommand(agentId);
+  if (!cmd) return;
   // Metachars are worthless in a title and lethal if a guard miss ever lands the
   // line in a shell — drop them from the typed line only (adapters get the full name).
   const safeName = name.replace(/[;&|`$<>\\()]/g, " ").replace(/\s+/g, " ").trim();

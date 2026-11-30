@@ -589,12 +589,31 @@ const HERMES_END = "# 9remote hooks end";
 const ROVO_BEGIN = "  # 9remote hooks begin";
 const ROVO_END = "  # 9remote hooks end";
 
+const CLAUDE_EVENTS = { UserPromptSubmit: "working", PreToolUse: "working", PostToolUse: "working",
+  Stop: "done", PermissionRequest: "blocked", Notification: "blocked" };
+const CLAUDE_MATCHERS = { Notification: "permission_prompt" };
+
+// Extra Claude profiles (CLAUDE_CONFIG_DIR=~/.claude2, ~/.claude-te, ...) get the same hooks so their
+// terminals report status + conversation id (rename sync, resume). Only ~/.claude carries the
+// scrollback env (applyClaudeEnv keeps a single backup), so profiles use a hook without `extra`.
+const CLAUDE_PROFILE_HOOK = makeNestedJsonHook("claude", CLAUDE_EVENTS, (ms) => ms,
+  { matchers: CLAUDE_MATCHERS, sessionId: true });
+
+export function claudeProfileSettingsPaths(home = os.homedir()) {
+  const out = [];
+  try {
+    for (const name of fs.readdirSync(home)) {
+      if (!/^\.claude[\w-]+$/.test(name)) continue;
+      const file = path.join(home, name, "settings.json");
+      if (fs.existsSync(file)) out.push(file);
+    }
+  } catch {}
+  return out.sort();
+}
+
 const TOOL_REGISTRY = {
-  claude: makeNestedJsonHook("claude",
-    { UserPromptSubmit: "working", PreToolUse: "working", PostToolUse: "working",
-      Stop: "done", PermissionRequest: "blocked", Notification: "blocked" },
-    (ms) => ms,
-    { matchers: { Notification: "permission_prompt" }, extra: applyClaudeEnv, sessionId: true }),
+  claude: makeNestedJsonHook("claude", CLAUDE_EVENTS, (ms) => ms,
+    { matchers: CLAUDE_MATCHERS, extra: applyClaudeEnv, sessionId: true }),
   // Claude-style hooks in the CLI's own config; the session_id key matches agentCatalog.
   devin: makeNestedJsonHook("devin",
     { UserPromptSubmit: "working", PreToolUse: "working", PostToolUse: "working",
@@ -720,7 +739,13 @@ export function enableToolHook(tool) {
   if (!hook) return { success: false, error: "Unknown tool" };
   try {
     if (tool === "codex" || tool === "opencode" || tool === "amp" || tool === "pi" || tool === "omp") return hook.enable();
-    return hook.enable(PATHS[tool]());
+    const result = hook.enable(PATHS[tool]());
+    if (tool === "claude") {
+      for (const file of claudeProfileSettingsPaths()) {
+        try { CLAUDE_PROFILE_HOOK.enable(file); } catch (e) { console.warn(`⚠️  claude hooks for ${file}: ${e.message}`); }
+      }
+    }
+    return result;
   } catch (e) {
     return { success: false, error: e.message };
   }
@@ -731,7 +756,13 @@ export function disableToolHook(tool) {
   if (!hook) return { success: false, error: "Unknown tool" };
   try {
     if (tool === "codex" || tool === "opencode" || tool === "amp" || tool === "pi" || tool === "omp") return hook.disable();
-    return hook.disable(PATHS[tool]());
+    const result = hook.disable(PATHS[tool]());
+    if (tool === "claude") {
+      for (const file of claudeProfileSettingsPaths()) {
+        try { CLAUDE_PROFILE_HOOK.disable(file); } catch {}
+      }
+    }
+    return result;
   } catch (e) {
     return { success: false, error: e.message };
   }}
@@ -740,6 +771,9 @@ function isToolHookEnabled(tool) {
   const hook = TOOL_REGISTRY[tool];
   if (!hook) return false;
   if (tool === "codex" || tool === "opencode" || tool === "amp" || tool === "pi" || tool === "omp") return hook.isEnabled();
+  if (tool === "claude") {
+    return hook.isEnabled(PATHS.claude()) && claudeProfileSettingsPaths().every((f) => CLAUDE_PROFILE_HOOK.isEnabled(f));
+  }
   return hook.isEnabled(PATHS[tool]());
 }
 

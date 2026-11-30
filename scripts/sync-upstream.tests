@@ -52,3 +52,4 @@ host/test/statusManager.test.mjs
 host/test/tunnelEdgeWatchdog.test.mjs
 host/test/tunnelSweep.test.mjs
 host/test/workspaceE2E.test.mjs
+host/test/claudeProfileHooks.test.mjs

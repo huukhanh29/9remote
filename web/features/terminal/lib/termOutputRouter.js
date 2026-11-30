@@ -117,12 +117,17 @@ export function createOutputRouter({ sessionId, term, writeBatcherRef, gapFetch,
       return;
     }
 
-    // Join-replay packet (mode restore + tail): write immediately in arrival order. No mirror —
-    // the tail is the post-reset baseline; mirroring would double-count it.
+    // Join-replay packet (mode restore + tail): write immediately in arrival order.
+    // Ignore broadcast replay packets triggered by another client joining the same session,
+    // and mirror our own replay tail so scroll-up requestHistory sends accurate `have` bytes
+    // (otherwise have=0 re-fetches the same tail, resets xterm, and snaps viewport to top).
     if (payload.replay) {
+      if (!refs.joiningRef.current) return;
       const d = toChunk(data);
       writeBatcherRef.current?.write(d);
       writeBatcherRef.current?.flush();
+      refs.historyMirrorRef.current.push(d);
+      refs.historyBytesRef.current += chunkByteLength(d);
       // Resync lastSeq to the snapshot so the next live chunk is contiguous.
       if (payload.seq != null) refs.lastSeqRef.current = syncAfterReplay(payload.seq);
       return;

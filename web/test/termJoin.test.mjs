@@ -67,13 +67,19 @@ test("router: b64 payload decoded to bytes before write", () => {
   assert.equal(refs.outputTotalRef.current, 4, "length counted pre-decode");
 });
 
-test("router: replay writes immediately (no mirror) and resyncs seq", () => {
+test("router: replay writes immediately, mirrors tail while joining, and resyncs seq", () => {
   const { batcher, refs, router } = makeRouter();
   refs.lastSeqRef.current = 5;
+  refs.joiningRef.current = false;
+  router.handleOutput({ sessionId: "s1", data: "foreign-tail", replay: true, seq: 99 });
+  assert.equal(batcher.write.calls.length, 0, "replay ignored when not joining");
+  assert.equal(refs.lastSeqRef.current, 5, "seq unchanged on ignored foreign replay");
+  refs.joiningRef.current = true;
   router.handleOutput({ sessionId: "s1", data: "tail", replay: true, seq: 42 });
   assert.deepEqual(batcher.write.calls[0], ["tail"]);
   assert.equal(batcher.flush.calls.length, 1);
-  assert.equal(refs.historyMirrorRef.current.length, 0, "replay not mirrored");
+  assert.equal(refs.historyMirrorRef.current.length, 1, "replay mirrored for requestHistory have offset");
+  assert.equal(refs.historyBytesRef.current, 4);
   assert.equal(refs.lastSeqRef.current, 42);
 });
 

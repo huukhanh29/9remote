@@ -667,8 +667,8 @@ export function setupSessionHandlers(socket, io, sessions, workspaces, sessionWo
           // becomes the active viewport so the PTY immediately matches its width.
           session.activeInputSocket = socket;
           session.activeInputAt = Date.now();
-          shouldPulseWinch = true;
           if (joinCols !== session.lastCols || joinRows !== session.lastRows) {
+            shouldPulseWinch = true;
             session.lastCols = joinCols;
             session.lastRows = joinRows;
             daemonClient.resizeSession(sessionId, joinCols, joinRows);
@@ -709,8 +709,8 @@ export function setupSessionHandlers(socket, io, sessions, workspaces, sessionWo
           // becomes the active viewport so the PTY immediately matches its width.
           session.activeInputSocket = socket;
           session.activeInputAt = Date.now();
-          shouldPulseWinch = true;
           if (joinCols !== session.lastCols || joinRows !== session.lastRows) {
+            shouldPulseWinch = true;
             session.lastCols = joinCols;
             session.lastRows = joinRows;
             daemonClient.resizeSession(sessionId, joinCols, joinRows);
@@ -810,15 +810,10 @@ export function setupSessionHandlers(socket, io, sessions, workspaces, sessionWo
     }
   });
 
-  // Peek live seq on visibility change to detect gaps without waiting for new output.
-  // When a phone returns from background (`visibilitychange`), resync the PTY to this
-  // socket's width and pulse SIGWINCH so TUI apps redraw at the phone's width right away.
+  // Peek live seq on visibility change or quiet-tail probe to detect gaps without waiting for new output.
+  // Keep this read-only: quietTimer runs on every open client (including background desktop tabs),
+  // so resizing the PTY or pulsing SIGWINCH here would ping-pong widths and force TUI redraws/rejoins.
   socket.on("peekSeq", ({ sessionId } = {}, callback) => {
-    const session = sessionId ? sessions.get(sessionId) : null;
-    const peerSize = session ? getSocketSessionSize(socket, sessionId) : null;
-    if (session && peerSize && (peerSize.cols !== session.lastCols || peerSize.rows !== session.lastRows)) {
-      syncSessionToSocketSize(sessions, socket, sessionId, true);
-    }
     callback?.({ seq: currentSeq(sessionId) });
   });
 
@@ -827,7 +822,12 @@ export function setupSessionHandlers(socket, io, sessions, workspaces, sessionWo
     if (!Number.isFinite(fromSeq) || !Number.isFinite(toSeq)) return callback?.({ hit: false });
     const session = sessionId ? sessions.get(sessionId) : null;
     const peerSize = session ? getSocketSessionSize(socket, sessionId) : null;
-    if (session && peerSize && peerSize.cols !== session.lastCols) {
+    const otherActive =
+      session?.activeInputSocket &&
+      session.activeInputSocket !== socket &&
+      session.activeInputSocket.connected !== false &&
+      (Date.now() - (session.activeInputAt || 0)) < 15000;
+    if (session && peerSize && peerSize.cols !== session.lastCols && !otherActive) {
       // Output in the gap was formatted for a different width (e.g. 120-col desktop while
       // this 48-col phone was in background): force a clean rejoin at the phone's width
       // instead of replaying \x1b[60C sequences that clamp to the right margin.

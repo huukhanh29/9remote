@@ -166,6 +166,15 @@ function serveStatic(res, filePath, { frameable = false } = {}) {
         text = text.replaceAll("h&&h.usedPct>=ez.W$", "h&&h.usedPct>=0");
         changed = true;
       }
+      // Mirror join-replay tail into historyMirrorRef/historyBytesRef and ignore foreign client replays,
+      // preventing scroll-up requestHistory(have=0) from re-fetching tail, resetting xterm, and snapping to top.
+      if (text.includes("if(e.replay){let t=rV(o);n.current?.write(t),n.current?.flush(),null!=e.seq&&(l.lastSeqRef.current=e.seq);return}")) {
+        text = text.replace(
+          "if(e.replay){let t=rV(o);n.current?.write(t),n.current?.flush(),null!=e.seq&&(l.lastSeqRef.current=e.seq);return}",
+          "if(e.replay){if(!l.joiningRef.current)return;let t=rV(o);n.current?.write(t),n.current?.flush(),l.historyMirrorRef.current.push(t),l.historyBytesRef.current+=rG(t),null!=e.seq&&(l.lastSeqRef.current=e.seq);return}"
+        );
+        changed = true;
+      }
       if (changed) body = Buffer.from(text, "utf8");
     }
     if (ext === ".html" && filePath.startsWith(WEB_DIST) && !frameable) {

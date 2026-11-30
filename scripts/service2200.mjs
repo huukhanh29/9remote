@@ -135,6 +135,9 @@ Environment=MACHINE_ID_SALT=${SALT}
 ExecStart=${NODE_BIN} ${CLI_DIST} start
 Restart=on-failure
 RestartSec=5
+# The pty daemon (every open terminal) lives in this cgroup once 2208 is gone:
+# restarting the server must not kill it.
+KillMode=process
 
 [Install]
 WantedBy=default.target

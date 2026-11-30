@@ -410,6 +410,25 @@ async function killStaleDaemon() {
 // Shared in-flight connect promise to avoid duplicate concurrent connections.
 let connectingPromise = null;
 
+// Keep retrying after a lost connection (2s, 4s, ... capped at 30s); a single failed retry must not strand the host.
+let reconnectTimer = null;
+let reconnectDelay = 2000;
+
+function scheduleReconnect() {
+  if (reconnectTimer || connected) return;
+  reconnectTimer = setTimeout(async () => {
+    reconnectTimer = null;
+    if (connected) return;
+    if (await connectToDaemon()) {
+      reconnectDelay = 2000;
+      console.log("[DaemonClient] Reconnected to daemon");
+      return;
+    }
+    reconnectDelay = Math.min(reconnectDelay * 2, 30000);
+    scheduleReconnect();
+  }, reconnectDelay);
+}
+
 async function connectToDaemon() {
   if (connected) return true;
   if (connectingPromise) return connectingPromise;
@@ -429,7 +448,8 @@ async function _connectToDaemon() {
       }
     }
     if (!(await isDaemonRunning())) {
-      if (!(await startDaemon())) {
+      // Another host sharing this socket (e.g. 2200 + 2208) may win the bind race (EADDRINUSE): use its daemon.
+      if (!(await startDaemon()) && !(await isDaemonRunning())) {
         console.error("[DaemonClient] ❌ Failed to start daemon");
         return false;
       }
@@ -472,9 +492,7 @@ async function _connectToDaemon() {
         client = null;
         emit("disconnected");
 
-        setTimeout(() => {
-          if (!connected) connectToDaemon();
-        }, 2000);
+        scheduleReconnect();
       });
 
       client.on("error", (err) => {

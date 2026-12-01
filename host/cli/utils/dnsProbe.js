@@ -5,8 +5,14 @@ import { browserFetch } from "../../lib/constants.js";
 const PROBE_DNS_TIMEOUT_MS = 2000;
 const PROBE_FETCH_TIMEOUT_MS = 5000;
 
-const dnsResolver = new dns.promises.Resolver();
-dnsResolver.setServers(["1.1.1.1", "1.0.0.1", "8.8.8.8"]);
+// Some networks (e.g. the VNPT office LAN) drop ~1/4 of queries to 1.1.1.1 while 8.8.8.8 answers
+// every time; with 1.1.1.1 first and a 2s budget the probe then reads a healthy tunnel as
+// "unreachable" for a minute or two. Google first, Cloudflare as fallback; override with
+// NREMOTE_PROBE_DNS="ip,ip,...".
+export const PROBE_DNS_SERVERS = (process.env.NREMOTE_PROBE_DNS || "8.8.8.8,1.1.1.1,8.8.4.4")
+  .split(",").map((s) => s.trim()).filter(Boolean);
+const dnsResolver = new dns.promises.Resolver({ timeout: 800, tries: 1 });
+dnsResolver.setServers(PROBE_DNS_SERVERS);
 
 // Win DNS negative cache holds ENOTFOUND past Cloudflare publish — flush so query hits upstream
 export function flushWinDns() {

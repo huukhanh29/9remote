@@ -11,6 +11,7 @@ import { resolveShell, buildShellArgs, DAEMON_VERSION } from "./constants.js";
 import { createRouter } from "./daemonRouter.js";
 import { createKvStore, kvRoutes } from "./daemonKv.js";
 import { takeBufferTail, takeBufferRange, bufferTotal } from "./bufferSlice.js";
+import { resolveListenPath } from "./socketPath.js";
 
 // NREMOTE_HOME keeps daemon state inside client root to isolate test daemon.
 const SOCKET_DIR = process.env.NREMOTE_HOME || path.join(os.homedir(), ".9remote");
@@ -609,9 +610,12 @@ function startDaemon() {
     }
   }
 
-  if (process.platform !== "win32" && fs.existsSync(SOCKET_PATH)) {
+  const listenPath = process.platform === "win32" ? SOCKET_PATH : resolveListenPath(SOCKET_PATH);
+  if (listenPath !== SOCKET_PATH) fs.mkdirSync(path.dirname(listenPath), { recursive: true });
+
+  if (process.platform !== "win32" && fs.existsSync(listenPath)) {
     try {
-      fs.unlinkSync(SOCKET_PATH);
+      fs.unlinkSync(listenPath);
     } catch (e) {
       logError("Failed to remove stale socket", e);
       process.exit(1);
@@ -658,9 +662,9 @@ function startDaemon() {
     process.exit(1);
   });
 
-  server.listen(SOCKET_PATH, () => {
+  server.listen(listenPath, () => {
     if (process.platform !== "win32") {
-      try { fs.chmodSync(SOCKET_PATH, 0o600); } catch {}
+      try { fs.chmodSync(listenPath, 0o600); } catch {}
     }
   });
 
@@ -681,8 +685,8 @@ function startDaemon() {
       killProcTree(proc.child, "SIGINT");
     }
     try { server.close(); } catch {}
-    if (process.platform !== "win32" && fs.existsSync(SOCKET_PATH)) {
-      try { fs.unlinkSync(SOCKET_PATH); } catch {}
+    if (process.platform !== "win32" && fs.existsSync(listenPath)) {
+      try { fs.unlinkSync(listenPath); } catch {}
     }
     try { fs.unlinkSync(PID_FILE); } catch {}
     process.exit(0);

@@ -6,8 +6,8 @@ import { X, ChevronLeft, ChevronRight, Loader2 } from "@/shared/components/ui/Ic
 
 // How far a finger has to travel before it is a swipe rather than a tap, and how much of
 // the width it must cover. Coarse on purpose: a pinch or a scroll must never flip the page.
-const SWIPE_MIN_PX = 60;
-const SWIPE_RATIO = 0.18;
+export const SWIPE_MIN_PX = 60;
+export const SWIPE_RATIO = 0.18;
 const ZOOM_MIN = 1;
 const ZOOM_MAX = 4;
 

@@ -6,13 +6,7 @@ import { getIO } from "../../transport/server.js";
 import { broadcast } from "../../transport/broadcast.js";
 import { isSensitivePath } from "../fileExplorer/pathGuard.js";
 import { listSessionRoots } from "../terminal/terminalSocket.js";
-
-const CASE_INSENSITIVE_FS = process.platform === "darwin" || process.platform === "win32";
-const fold = (p) => (CASE_INSENSITIVE_FS ? p.toLowerCase() : p);
-const isUnder = (child, parent) => {
-  const c = fold(child), p = fold(parent);
-  return c === p || c.startsWith(p + path.sep);
-};
+import { isUnder, isInArtifactRoot, listArtifactRoots } from "./artifactRoots.js";
 
 const rootsOf = (s) => [s.cwd, s.workspacePath].filter(Boolean);
 
@@ -42,19 +36,22 @@ export function openArtifact({ path: rawPath, title }, callerSessionId = null) {
   if (isSensitivePath(filePath)) return { error: "Access denied" };
   if (!fs.statSync(filePath).isFile()) return { error: "Not a file" };
 
-  // The path jail: the file must sit inside an open terminal's workspace or cwd. A known
-  // caller is jailed to its own roots; an unknown one to any open terminal's.
+  // The path jail: the file must sit inside an open terminal's workspace or cwd, or in an
+  // allowed artifact root. A known caller is jailed to its own roots; an unknown one to any open terminal's.
   const live = listSessionRoots();
   const holders = live.filter((s) => rootsOf(s).some((root) => isUnder(filePath, root)));
-  if (callerSessionId && live.some((s) => s.id === callerSessionId)
-      && !holders.some((s) => s.id === callerSessionId)) {
-    return { error: "File is outside this terminal's workspace" };
+  const inArtifactRoot = isInArtifactRoot(filePath, listArtifactRoots());
+  if (!inArtifactRoot) {
+    if (callerSessionId && live.some((s) => s.id === callerSessionId)
+        && !holders.some((s) => s.id === callerSessionId)) {
+      return { error: "File is outside this terminal's workspace" };
+    }
+    if (!holders.length) return { error: "File is outside every open terminal's workspace" };
   }
-  if (!holders.length) return { error: "File is outside every open terminal's workspace" };
 
   const io = getIO();
   if (!io) return { error: "Server not ready" };
-  const sessionId = ownerSession(filePath, callerSessionId, holders);
+  const sessionId = ownerSession(filePath, callerSessionId, inArtifactRoot ? live : holders);
   broadcast(io, "artifactOpen", { path: filePath, title: title || path.basename(filePath), sessionId });
   return { path: filePath };
 }

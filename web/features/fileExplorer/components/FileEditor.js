@@ -10,7 +10,7 @@ import FilePreview, { isPreviewable } from "./FilePreview.js";
 import ImageDiffView from "./ImageDiffView.js";
 import TextPreview from "./TextPreview.js";
 import UnsavedDialog from "./UnsavedDialog.js";
-import { getTextPreviewKind, isImageFile } from "../constants/fileExplorer.js";
+import { getTextPreviewKind, isImageFile, startsRendered } from "../constants/fileExplorer.js";
 import { openHtmlPreviewInBrowser } from "../lib/previewInBrowser.js";
 import { useFileDocument } from "../hooks/useFileDocument.js";
 import { useUnsavedGuard } from "../hooks/useUnsavedGuard.js";
@@ -41,7 +41,7 @@ export default function FileEditor({ filePath, fileBus, onBack, line, column, wo
   // loopback preview URL to the browser view instead of swapping this editor.
   const isHtmlPreview = previewKind === "html";
   // Opened by a Preview click, this starts rendered; every other open starts as source.
-  const [showRendered, setShowRendered] = useState(preview && !!previewKind);
+  const [showRendered, setShowRendered] = useState(startsRendered(previewKind, preview));
   const [previewError, setPreviewError] = useState("");
   const [saveSeq, setSaveSeq] = useState(0);
   const [lastPath, setLastPath] = useState(filePath);
@@ -49,7 +49,7 @@ export default function FileEditor({ filePath, fileBus, onBack, line, column, wo
   // Adjust during render (not in an effect) — the sanctioned reset-on-prop pattern.
   if (lastPath !== filePath) {
     setLastPath(filePath);
-    setShowRendered(preview && !!previewKind);
+    setShowRendered(startsRendered(previewKind, preview));
     setPreviewError("");
   }
   // Edge-trigger justSaved into a counter the preview can reload on.

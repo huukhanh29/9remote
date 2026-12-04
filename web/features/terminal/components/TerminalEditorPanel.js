@@ -8,7 +8,7 @@ import { useI18n } from "@/shared/i18n";
 import { PANEL_HEADER_HEIGHT } from "@/shared/constants/layout";
 import { EDITOR_PANEL_WIDTH } from "../constants/terminalConfig";
 import { resolveFileIcon } from "@/features/fileExplorer/constants/fileIcons";
-import { isDiffPath, parseRepoDiffPath, makeDiffPath, resolveDiffFilePath, GIT_STATUS_COLORS, GIT_REFRESH_EVENT, getTextPreviewKind, FILE_WATCH, STORAGE_KEYS, EDITOR_FONT_DEFAULT, EDITOR_FONT_MIN, EDITOR_FONT_MAX } from "@/features/fileExplorer/constants/fileExplorer";
+import { isDiffPath, parseRepoDiffPath, makeDiffPath, resolveDiffFilePath, GIT_STATUS_COLORS, GIT_REFRESH_EVENT, getTextPreviewKind, startsRendered, FILE_WATCH, STORAGE_KEYS, EDITOR_FONT_DEFAULT, EDITOR_FONT_MIN, EDITOR_FONT_MAX } from "@/features/fileExplorer/constants/fileExplorer";
 import { usePersistedState } from "@/shared/hooks/usePersistedState";
 import { isPreviewable } from "@/features/fileExplorer/components/FilePreview";
 import { useFileDocument } from "@/features/fileExplorer/hooks/useFileDocument";
@@ -66,7 +66,7 @@ export default function TerminalEditorPanel({
   // action, and every artifact the AI opens. Read at mount too, not only on a later
   // change: the panel is mounted BY that first open, so a seq compared against its own
   // initial value never fires and the first artifact would land on its source.
-  const wantsRendered = previewSeq > 0;
+  const wantsRendered = startsRendered(previewKind, previewSeq > 0);
   const [showRendered, setShowRendered] = useState(wantsRendered);
   const [previewError, setPreviewError] = useState("");
   const [saveSeq, setSaveSeq] = useState(0);

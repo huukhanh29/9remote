@@ -90,6 +90,16 @@ export const MERMAID_EXTENSIONS = [".mmd", ".mermaid"];
 
 export const MARKDOWN_EXTENSIONS = [".md", ".markdown", ".mdx"];
 
+// "Bo xem": a manifest (+ images/html beside it) rendered natively instead of as JSON.
+export const XEM_EXTENSIONS = [".xem.json"];
+export const XEM_VERSION = 1;
+export const XEM_MAX_COLUMNS = 3;
+export const XEM_COLUMN_KIND = { IMAGE: "anh", HTML: "html" };
+// Static class names so Tailwind can see them.
+export const XEM_GRID_COLS = { 1: "md:grid-cols-1", 2: "md:grid-cols-2", 3: "md:grid-cols-3" };
+// Text kinds that open rendered by default rather than only on an explicit Preview.
+export const DEFAULT_RENDERED_KINDS = ["xem"];
+
 export function hasExt(filePath, exts) {
   if (!filePath) return false;
   const lower = filePath.toLowerCase();
@@ -104,12 +114,16 @@ export const isSheetFile = (p) => hasExt(p, SHEET_EXTENSIONS);
 export const isHtmlFile = (p) => hasExt(p, HTML_EXTENSIONS);
 export const isMermaidFile = (p) => hasExt(p, MERMAID_EXTENSIONS);
 export const isMarkdownFile = (p) => hasExt(p, MARKDOWN_EXTENSIONS);
+export const isXemFile = (p) => hasExt(p, XEM_EXTENSIONS);
+// Whether a text pane should open already rendered (opener asked, or the kind is rendered-first).
+export const startsRendered = (kind, asked) => !!kind && (!!asked || DEFAULT_RENDERED_KINDS.includes(kind));
 
 export function getTextPreviewKind(filePath) {
   if (!filePath) return null;
   if (isHtmlFile(filePath)) return "html";
   if (isMarkdownFile(filePath)) return "markdown";
   if (isMermaidFile(filePath)) return "mermaid";
+  if (isXemFile(filePath)) return "xem";
   return null;
 }
 

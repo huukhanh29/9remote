@@ -5,3 +5,10 @@ export const CALLER_SESSION = {
   MAX_PARENT_HOPS: 8,
   PROBE_TIMEOUT_MS: 3000,
 };
+
+// Folders whose files may be shown even outside any open terminal's workspace
+export const ARTIFACT_ROOTS = {
+  ENV: "NINEREMOTE_ARTIFACT_ROOTS",
+  SETTINGS_KEY: "artifactRoots",
+  DEFAULTS: ["~/VNPT/xem"],
+};

@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Save, Eye, FileCode, Globe } from "@/shared/components/ui/Icon";
 import { vibrate } from "@/shared/utils/vibration";
 import { useI18n } from "@/shared/i18n";
-import { isDiffPath, parseRepoDiffPath, getTextPreviewKind, resolveDiffFilePath } from "../constants/fileExplorer.js";
+import { isDiffPath, parseRepoDiffPath, getTextPreviewKind, resolveDiffFilePath, startsRendered } from "../constants/fileExplorer.js";
 import { openHtmlPreviewInBrowser } from "../lib/previewInBrowser.js";
 import CodeEditor from "./CodeEditor.js";
 import DiffView from "./DiffView.js";
@@ -35,7 +35,7 @@ export default function EditorPane({
   // loopback preview URL to the browser view instead of swapping this pane.
   const isHtmlPreview = previewKind === "html";
   // A pane mounted by a Preview click starts rendered; every other one starts as source.
-  const [showRendered, setShowRendered] = useState(!!previewSeq && !!previewKind);
+  const [showRendered, setShowRendered] = useState(startsRendered(previewKind, previewSeq));
   const [previewError, setPreviewError] = useState("");
   const [saveSeq, setSaveSeq] = useState(0);
   const [lastPath, setLastPath] = useState(filePath);
@@ -44,13 +44,13 @@ export default function EditorPane({
   // Adjust during render (not in an effect) — the sanctioned reset-on-prop pattern.
   if (lastPath !== filePath) {
     setLastPath(filePath);
-    setShowRendered(false);
+    setShowRendered(startsRendered(previewKind, previewSeq));
     setPreviewError("");
   }
   // A Preview asked for from the explorer opens rendered, even on an already-open tab.
   else if (lastPreviewSeq !== previewSeq) {
     setLastPreviewSeq(previewSeq);
-    if (previewSeq && previewKind) setShowRendered(true);
+    if (startsRendered(previewKind, previewSeq)) setShowRendered(true);
   }
   // Edge-trigger justSaved into a counter the preview can reload on.
   if (doc.justSaved !== prevSaved) {

@@ -383,7 +383,19 @@ function parseQuickTunnelUrl(message) {
   return candidates.length ? candidates[candidates.length - 1] : null;
 }
 
+function getExternalTunnelUrl() {
+  const raw = (process.env.NREMOTE_TUNNEL_URL || "").trim().replace(/\/+$/, "");
+  return raw || null;
+}
+
 export async function spawnQuickTunnel(localPort, onUrlUpdate = null, onRestart = null) {
+  const externalUrl = getExternalTunnelUrl();
+  if (externalUrl) {
+    activeTunnelUrl = externalUrl;
+    setLastStatus("healthy");
+    logger.info(`Using external tunnel URL (NREMOTE_TUNNEL_URL): ${externalUrl}`);
+    return { child: null, tunnelUrl: externalUrl };
+  }
   const binaryPath = await ensureCloudflared();
 
   // Sweep leftover cloudflared processes from previous runs.
@@ -673,6 +685,7 @@ export function killCloudflared() {
 
 // Check if a managed tunnel is currently running with an active URL.
 export function hasLiveTunnel() {
+  if (getExternalTunnelUrl() && activeTunnelUrl) return true;
   if (!activeTunnelUrl) return false;
   const pid = readPid("cloudflared");
   return !!pid && isAlive(pid);

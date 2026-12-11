@@ -19,10 +19,11 @@
  */
 import fs from "fs";
 import path from "path";
-import os from "os";
 import { execSync } from "child_process";
+import { PATHS } from "../../lib/constants.js";
 
-const PIDS_DIR = path.join(os.homedir(), ".9remote", "pids");
+// Per instance (NREMOTE_HOME): two instances must not kill each other's tunnel.
+const PIDS_DIR = PATHS.PIDS;
 
 function ensureDir() {
   try {
@@ -100,10 +101,12 @@ export function killByName(name) {
 export const TRACKED_NAMES = ["cloudflared", "agent"];
 
 /** Kill every tracked 9remote process. Safe to call repeatedly. */
-export function killAll() {
+export function killAll({ keepTunnel = false } = {}) {
   // Cloudflared first so it can't reconnect mid-shutdown; agent's `/F /T`
   // then sweeps server + tray (direct children).
   for (const name of TRACKED_NAMES) {
+    // A plain restart leaves the tunnel for the new process to adopt.
+    if (keepTunnel && name === "cloudflared") continue;
     killByName(name);
   }
 }

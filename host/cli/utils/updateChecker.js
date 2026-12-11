@@ -21,8 +21,8 @@ const SERVER_PORT = parseInt(process.env.NREMOTE_PORT || process.env.PORT || "22
 const LEGACY_CLOUDFLARED_PID_FILE = path.join(os.homedir(), ".9remote", "cloudflared.pid");
 
 // Releases file locks by PID before update to avoid EBUSY on Windows
-function cleanupBeforeUpdate() {
-  try { killAllPids(); } catch {}
+function cleanupBeforeUpdate({ keepTunnel = false } = {}) {
+  try { killAllPids({ keepTunnel }); } catch {}
 
   try {
     if (existsSync(LEGACY_CLOUDFLARED_PID_FILE)) {
@@ -34,9 +34,9 @@ function cleanupBeforeUpdate() {
 
   try {
     if (process.platform === "win32") {
-      execSync(`for /f "tokens=5" %a in ('netstat -aon ^| findstr :${SERVER_PORT}') do taskkill /F /PID %a`, { stdio: "ignore", windowsHide: true });
+      execSync(`for /f "tokens=5" %a in ('netstat -aon ^| findstr :${SERVER_PORT} ^| findstr LISTENING') do taskkill /F /PID %a`, { stdio: "ignore", windowsHide: true });
     } else {
-      execSync(`lsof -ti:${SERVER_PORT} | xargs kill -9 2>/dev/null || true`, { stdio: "ignore" });
+      execSync(`lsof -tiTCP:${SERVER_PORT} -sTCP:LISTEN | xargs kill -9 2>/dev/null || true`, { stdio: "ignore" });
     }
   } catch {}
 
@@ -81,8 +81,8 @@ function isRestrictedEnvironment() {
   return null;
 }
 
-export function stopRunningInstances() {
-  cleanupBeforeUpdate();
+export function stopRunningInstances(options) {
+  cleanupBeforeUpdate(options);
 }
 
 export async function checkForUpdates() {

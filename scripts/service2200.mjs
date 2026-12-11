@@ -200,6 +200,9 @@ function setupMac() {
   <true/>
   <key>KeepAlive</key>
   <true/>
+  <!-- the tunnel and pty daemon outlive a restart -->
+  <key>AbandonProcessGroup</key>
+  <true/>
   <key>StandardOutPath</key>
   <string>${outLog}</string>
   <key>StandardErrorPath</key>
@@ -237,7 +240,7 @@ function winRunnerCmdPath() {
 
 function stopWin() {
   try {
-    execSync(`for /f "tokens=5" %a in ('netstat -aon ^| findstr :${PORT}') do taskkill /F /PID %a`, { stdio: "ignore", windowsHide: true });
+    execSync(`for /f "tokens=5" %a in ('netstat -aon ^| findstr :${PORT} ^| findstr LISTENING') do taskkill /F /PID %a`, { stdio: "ignore", windowsHide: true });
   } catch {}
 }
 
@@ -265,6 +268,14 @@ WshShell.Run """${cmdPath}""", 0, False
   const child = spawn("wscript.exe", [vbsPath], { detached: true, stdio: "ignore", windowsHide: true });
   child.unref();
   console.log(`✅ Windows Startup script created & launched: ${vbsPath}`);
+}
+
+// A restart leaves the tunnel running for the next start to adopt; an explicit stop must not.
+function stopTunnel() {
+  try {
+    const { pid } = JSON.parse(fs.readFileSync(path.join(NREMOTE_HOME, "pids", "tunnel.json"), "utf-8"));
+    if (Number.isInteger(pid) && pid > 0) process.kill(pid, "SIGKILL");
+  } catch {}
 }
 
 // ── Status check ────────────────────────────────────────────────────────────
@@ -303,6 +314,7 @@ if (action === "setup" || action === "restart") {
   if (platform === "linux") stopLinux();
   else if (platform === "darwin") stopMac();
   else if (platform === "win32") stopWin();
+  stopTunnel();
   await printStatus();
 } else if (action === "status") {
   await printStatus();

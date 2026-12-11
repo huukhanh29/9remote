@@ -24,8 +24,29 @@ const TUNNEL_CONFIG = {
   // Sustained edge probe failures required before killing tunnel (URL rotation is costly).
   edgeProbeIntervalMs: 15000,
   edgeProbeFailureThreshold: 3,
+  // cloudflared's metrics did not answer: connection state unknown, so wait ~5 min of failed
+  // probes before giving up a tunnel that may well be serving.
+  edgeUnknownFailureThreshold: 20,
   readyTimeoutMs: 1500,
+  // After a network change or wake, cloudflared reconnects by itself and keeps its URL.
+  reconnectGraceMs: 60000,
+  reconnectPollMs: 3000,
+  urlPollMs: 250,
+  adoptWaitMs: 10000,
 };
+
+/**
+ * What to do after `streak` failed self-probes of the public URL. The probe runs from inside
+ * this network (own DNS resolver, own route) so it can fail while the tunnel serves fine;
+ * cloudflared's connection count is the authority. Every needless restart asks trycloudflare
+ * for a new tunnel and gets us rate limited (429 / 1015).
+ */
+export function edgeVerdict(conns, streak) {
+  if (conns > 0) return "keep";
+  if (streak < TUNNEL_CONFIG.edgeProbeFailureThreshold) return "wait";
+  if (conns === 0) return "restart";
+  return streak >= TUNNEL_CONFIG.edgeUnknownFailureThreshold ? "restart" : "wait";
+}
 
 // cloudflared /ready endpoint reports active edge connection count on ports 20241-20245.
 const CLOUDFLARED_METRICS_PORTS = [20241, 20242, 20243, 20244, 20245];
@@ -72,6 +93,81 @@ async function readyConnections(timeoutMs) {
   return hit.conns;
 }
 
+/** True when the running cloudflared reports at least one live edge connection. */
+export async function tunnelHasConnections() {
+  return (await readyConnections(TUNNEL_CONFIG.readyTimeoutMs)) > 0;
+}
+
+// Wait for the existing process to get its connection back before replacing it.
+async function stillServing() {
+  const deadline = Date.now() + TUNNEL_CONFIG.reconnectGraceMs;
+  while (true) {
+    const pid = readPid("cloudflared");
+    if (!pid || !isAlive(pid)) return false;
+    if (await tunnelHasConnections()) return true;
+    if ((await probeTunnelOnce(activeTunnelUrl)).ok) return true;
+    if (Date.now() >= deadline) return false;
+    await new Promise((r) => setTimeout(r, TUNNEL_CONFIG.reconnectPollMs));
+  }
+}
+
+// The tunnel outlives a restart of this process: remember which one it is.
+const TUNNEL_STATE_FILE = path.join(PATHS.PIDS, "tunnel.json");
+
+function saveTunnelState(state) {
+  try {
+    fs.mkdirSync(PATHS.PIDS, { recursive: true });
+    fs.writeFileSync(TUNNEL_STATE_FILE, JSON.stringify(state));
+  } catch {}
+}
+
+function readTunnelState() {
+  try { return JSON.parse(fs.readFileSync(TUNNEL_STATE_FILE, "utf8")); } catch { return null; }
+}
+
+function clearTunnelState() {
+  try { fs.unlinkSync(TUNNEL_STATE_FILE); } catch {}
+}
+
+// Take over the tunnel a previous run left running. The metrics server must name the same
+// hostname, which also rules out a recycled PID.
+async function adoptTunnel(localPort) {
+  const state = readTunnelState();
+  if (!state?.url || state.port !== localPort || !isAlive(state.pid)) return null;
+  activeTunnelUrl = state.url;
+  metricsPort = null;
+  const hostname = new URL(state.url).hostname;
+  const deadline = Date.now() + TUNNEL_CONFIG.adoptWaitMs;
+  while (isAlive(state.pid)) {
+    if (await tunnelHasConnections()
+        && await fetchQuickTunnelHost(metricsPort, TUNNEL_CONFIG.readyTimeoutMs) === hostname) {
+      const { pid } = state;
+      writePid("cloudflared", pid);
+      currentChildPid = pid;
+      isIntentionalShutdown = false;
+      tunnelReadyAt = Date.now();
+      edgeFailStreak = 0;
+      edgeProbeAt = 0;
+      startNetworkMonitor();
+      logger.info(`adopted running tunnel pid=${pid}: ${state.url}`);
+      tunnelPacer.reset();
+      tunnelWatch.onReady();
+      const child = {
+        pid,
+        killed: false,
+        get exitCode() { return isAlive(pid) ? null : 0; },
+        kill() { this.killed = true; killCloudflared(); },
+      };
+      return { child, tunnelUrl: state.url, adopted: true };
+    }
+    if (Date.now() >= deadline) break;
+    await new Promise((r) => setTimeout(r, 1000));
+  }
+  activeTunnelUrl = null;
+  metricsPort = null;
+  return null;
+}
+
 async function fetchQuickTunnelHost(port, timeoutMs) {
   try {
     const res = await fetch(`http://localhost:${port}/quicktunnel`, {
@@ -95,6 +191,7 @@ let restartCallback = null;
 let restartInFlight = false;
 let restartFailCount = 0;
 let isWaitingForInternet = false;
+let settling = false;
 let activeTunnelUrl = null;
 let tunnelReadyAt = 0;
 let lastScheduleAt = 0;
@@ -398,11 +495,15 @@ export async function spawnQuickTunnel(localPort, onUrlUpdate = null, onRestart 
   }
   const binaryPath = await ensureCloudflared();
 
-  // Sweep leftover cloudflared processes from previous runs.
-  sweepStaleTunnels(binaryPath);
-
   if (onRestart) restartCallback = onRestart;
   currentRestartArg = localPort;
+
+  const adopted = await adoptTunnel(localPort);
+  if (adopted) return adopted;
+
+  // Sweep leftover cloudflared processes from previous runs.
+  clearTunnelState();
+  sweepStaleTunnels(binaryPath);
 
   // Use temp config to avoid conflicting with ~/.cloudflared/config.yml
   const configDir = fs.mkdtempSync(path.join(os.tmpdir(), "9remote-quick-"));
@@ -416,11 +517,17 @@ export async function spawnQuickTunnel(localPort, onUrlUpdate = null, onRestart 
     try { fs.rmSync(configDir, { recursive: true, force: true }); } catch { }
   };
 
+  // Own process group, output to a file (not pipes): the tunnel keeps running when this
+  // process restarts, so the URL stays and trycloudflare is not asked for a new one.
+  fs.mkdirSync(PATHS.LOGS, { recursive: true });
+  const logPath = path.join(PATHS.LOGS, "cloudflared.log");
+  const logFd = fs.openSync(logPath, "w");
   const child = spawn(
     binaryPath,
     ["tunnel", "--url", `http://localhost:${localPort}`, "--config", configPath, "--no-autoupdate", "--protocol", "http2"],
-    { detached: false, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] }
+    { detached: true, windowsHide: true, stdio: ["ignore", logFd, logFd] }
   );
+  fs.closeSync(logFd);
 
   writePid("cloudflared", child.pid);
   currentChildPid = child.pid;
@@ -428,66 +535,49 @@ export async function spawnQuickTunnel(localPort, onUrlUpdate = null, onRestart 
 
   return new Promise((resolve, reject) => {
     let resolved = false;
-    let lastUrl = null;
-    let lastOutput = "";
-
-    const timeout = setTimeout(() => {
-      if (resolved) return;
+    const readLog = () => { try { return fs.readFileSync(logPath, "utf8"); } catch { return ""; } };
+    const tailOf = (lines) => readLog().trim().split("\n").slice(-lines).join(" | ");
+    let poll = null;
+    let timeout = null;
+    const settle = () => {
       resolved = true;
+      clearInterval(poll);
+      clearTimeout(timeout);
       cleanup();
+    };
+
+    timeout = setTimeout(() => {
+      if (resolved) return;
+      settle();
       // Kill superseded child on timeout to prevent zombie process accumulation.
       if (currentChildPid === child.pid) currentChildPid = null;
       try { child.kill("SIGKILL"); } catch {}
       clearPid("cloudflared");
-      const tail = lastOutput.trim().split("\n").slice(-3).join(" | ");
+      const tail = tailOf(3);
       reject(new Error(`Quick tunnel timed out after 90s${tail ? ` output: ${tail}` : ""}`));
     }, 90000);
 
-    const handleLog = (data) => {
-      const msg = data.toString();
-      lastOutput += msg;
-      if (lastOutput.length > 4096) lastOutput = lastOutput.slice(-4096);
-      const tunnelUrl = parseQuickTunnelUrl(msg);
-      if (!tunnelUrl) return;
-
-      if (!resolved) {
-        resolved = true;
-        lastUrl = tunnelUrl;
-        activeTunnelUrl = tunnelUrl;
-        tunnelReadyAt = Date.now();
-        // Reset failure streak so previous tunnel failures do not affect the new one.
-        edgeFailStreak = 0;
-        edgeProbeAt = 0;
-        metricsPort = null; // new process may land on a different metrics port
-        clearTimeout(timeout);
-        cleanup();
-        startNetworkMonitor();
-        logger.info(`tunnel ready: ${tunnelUrl}`);
-        tunnelPacer.reset();
-        tunnelWatch.onReady();
-        resolve({ child, tunnelUrl });
-        return;
-      }
-
-      if (tunnelUrl !== lastUrl) {
-        logger.info(`URL rotated: ${tunnelUrl}`);
-        lastUrl = tunnelUrl;
-        activeTunnelUrl = tunnelUrl;
-        tunnelReadyAt = Date.now();
-        edgeFailStreak = 0;
-        edgeProbeAt = 0;
-        onUrlUpdate?.(tunnelUrl);
-      }
-    };
-
-    child.stdout.on("data", handleLog);
-    child.stderr.on("data", handleLog);
+    poll = setInterval(() => {
+      const tunnelUrl = parseQuickTunnelUrl(readLog());
+      if (resolved || !tunnelUrl) return;
+      settle();
+      activeTunnelUrl = tunnelUrl;
+      tunnelReadyAt = Date.now();
+      // Reset failure streak so previous tunnel failures do not affect the new one.
+      edgeFailStreak = 0;
+      edgeProbeAt = 0;
+      metricsPort = null; // new process may land on a different metrics port
+      saveTunnelState({ pid: child.pid, url: tunnelUrl, port: localPort });
+      startNetworkMonitor();
+      logger.info(`tunnel ready: ${tunnelUrl}`);
+      tunnelPacer.reset();
+      tunnelWatch.onReady();
+      resolve({ child, tunnelUrl });
+    }, TUNNEL_CONFIG.urlPollMs);
 
     child.on("error", (err) => {
       if (resolved) return;
-      resolved = true;
-      clearTimeout(timeout);
-      cleanup();
+      settle();
       reject(err);
     });
 
@@ -499,9 +589,8 @@ export async function spawnQuickTunnel(localPort, onUrlUpdate = null, onRestart 
       logger.info(`cloudflared exited (intentional=${isIntentionalShutdown} superseded=${superseded})`);
       if (!quiet) setLastStatus("unreachable");
       if (!resolved) {
-        resolved = true;
-        clearTimeout(timeout);
-        const tail = lastOutput.trim().split("\n").slice(-5).join(" | ");
+        settle();
+        const tail = tailOf(5);
         // Reject only; caller retry loop handles respawn to avoid duplicate processes.
         currentChildPid = null;
         reject(new Error(`cloudflared exited (code=${code}, signal=${signal}) output: ${tail || "(empty)"}`));
@@ -611,9 +700,10 @@ export function pickStalePids(procs, binaryPath, localPort = SERVER_PORT) {
 
 function listOurTunnelPids(binaryPath) {
   try {
+    const script = `Get-CimInstance Win32_Process -Filter "Name='cloudflared.exe'" | ForEach-Object { "$($_.ProcessId) $($_.CommandLine)" }`;
     const out = IS_WINDOWS
       ? execSync(
-        `powershell -NoProfile -Command "Get-CimInstance Win32_Process -Filter 'Name=\\'cloudflared.exe\\'' | ForEach-Object { \\"$($_.ProcessId) $($_.CommandLine)\\"" }"`,
+        `powershell -NoProfile -EncodedCommand ${Buffer.from(script, "utf16le").toString("base64")}`,
         { encoding: "utf8", windowsHide: true, stdio: ["ignore", "pipe", "ignore"] },
       )
       : execSync("ps -eo pid=,args=", { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
@@ -676,6 +766,7 @@ export function killCloudflared() {
       killPid(pid);
       clearPid("cloudflared");
     }
+    clearTunnelState();
 
     killCloudflaredByPort(SERVER_PORT);
   } finally {
@@ -737,20 +828,15 @@ function startNetworkMonitor() {
     const gap = now - lastTickAt;
     lastTickAt = now;
 
-    if (isWaitingForInternet || restartInFlight) return;
+    if (isWaitingForInternet || restartInFlight || settling) return;
     if (!restartCallback || currentRestartArg == null) return;
 
     // Sleep/wake detected via tick gap; probe before killing since it may auto-reconnect.
     if (gap > SLEEP_DETECT_MS) {
       logger.info(`Sleep/wake detected (gap=${gap}ms)`);
       if (activeTunnelUrl) {
-        let survived = false;
-        for (let i = 0; i < 3; i++) {
-          const probe = await probeTunnelOnce(activeTunnelUrl);
-          if (probe.ok) { survived = true; break; }
-          if (i < 2) await new Promise((r) => setTimeout(r, 3000));
-        }
-        if (survived) { return; }
+        settling = true;
+        try { if (await stillServing()) return; } finally { settling = false; }
         logger.info("tunnel unresponsive after sleep → restarting");
       }
       setLastStatus("unreachable");
@@ -779,7 +865,9 @@ function startNetworkMonitor() {
         } else if (++edgeFailStreak >= TUNNEL_CONFIG.edgeProbeFailureThreshold) {
           // Verify with cloudflared metrics before killing: do not restart if edge connections are still held.
           const conns = await readyConnections(TUNNEL_CONFIG.readyTimeoutMs);
-          if (conns > 0) {
+          const verdict = edgeVerdict(conns, edgeFailStreak);
+          if (verdict === "wait") return;
+          if (verdict === "keep") {
             logger.info(`edge probe failing but cloudflared holds ${conns} connection(s) — not restarting`);
             edgeFailStreak = 0;
             return;
@@ -813,11 +901,8 @@ function startNetworkMonitor() {
     // Smart kill: probe twice (2s gap) — avoid false negatives during network handoff
     if (fingerprintChanged && !cloudflaredDead && activeTunnelUrl) {
       let survived = false;
-      for (let i = 0; i < 2; i++) {
-        const probe = await probeTunnelOnce(activeTunnelUrl);
-        if (probe.ok) { survived = true; break; }
-        if (i === 0) await new Promise((r) => setTimeout(r, 2000));
-      }
+      settling = true;
+      try { survived = await stillServing(); } finally { settling = false; }
       if (survived) {
         logger.info("Tunnel survived network change, skip restart");
         return;

@@ -70,6 +70,7 @@ export async function probeTunnelOnce(url, { flushDns = false } = {}) {
     });
     return { ok: res.ok, httpStatus: res.status, elapsedMs: Date.now() - t0 };
   } catch (err) {
-    return { ok: false, dnsCode: err.cause?.code || err.code || err.message, elapsedMs: Date.now() - t0 };
+    const code = err.name === "TimeoutError" ? "ETIMEOUT" : err.cause?.code || err.code || err.message;
+    return { ok: false, dnsCode: code, elapsedMs: Date.now() - t0 };
   }
 }

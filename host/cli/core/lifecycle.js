@@ -25,9 +25,10 @@ const DEV_SERVER = path.resolve(__dirname, "../../index.js");
 export function killProcessOnPort(port) {
   try {
     if (process.platform === "win32") {
-      execSync(`for /f "tokens=5" %a in ('netstat -aon ^| findstr :${port}') do taskkill /F /PID %a`, { stdio: "ignore", windowsHide: true });
+      // Listeners only: a plain port match also kills every client, the tunnel included.
+      execSync(`for /f "tokens=5" %a in ('netstat -aon ^| findstr :${port} ^| findstr LISTENING') do taskkill /F /PID %a`, { stdio: "ignore", windowsHide: true });
     } else {
-      execSync(`lsof -ti:${port} | xargs kill -9 2>/dev/null || true`, { stdio: "ignore" });
+      execSync(`lsof -tiTCP:${port} -sTCP:LISTEN | xargs kill -9 2>/dev/null || true`, { stdio: "ignore" });
     }
   } catch {}
 }
@@ -137,17 +138,19 @@ export function restartServer(serverManager) {
   return serverManager.restart();
 }
 
-export function shutdownAll({ serverManager, tunnelProcess, exit = true, code = 0 } = {}) {
+export function shutdownAll({ serverManager, tunnelProcess, exit = true, code = 0, keepTunnel = false } = {}) {
   try { stopTunnelHealthWatchdog(); } catch {}
   try { serverManager?.shutdown?.(); } catch {}
-  try { tunnelProcess?.kill?.(); } catch {}
-  try { killCloudflared(); } catch {}
+  if (!keepTunnel) {
+    try { tunnelProcess?.kill?.(); } catch {}
+    try { killCloudflared(); } catch {}
+  }
   try { killTray(); } catch {}
   try { killProcessOnPort(SERVER_PORT); } catch {}
   try { resetRestartCounter(); } catch {}
   try { clearState(); } catch {}
   try { clearPid("agent"); } catch {}
-  try { clearPid("cloudflared"); } catch {}
+  if (!keepTunnel) { try { clearPid("cloudflared"); } catch {} }
   // Final "offline" beat before exit — never shortens the usual flush window,
   // only extends it (bounded) while the beat is in flight; if it never lands,
   // the Worker's grace window catches up.
@@ -165,7 +168,7 @@ let exitHandlerRegistered = false;
 
 // Cleanup on every shutdown path. Windows X-button needs readline iface to fire SIGHUP;
 // without this, tray + cloudflared leak and lock dist/ files for next `npm i -g`.
-export function setupExitHandler(serverManager, tunnelProcess) {
+export function setupExitHandler(serverManager, tunnelProcess, { keepTunnelOnRestart = false } = {}) {
   if (exitHandlerRegistered) return;
   exitHandlerRegistered = true;
 
@@ -174,7 +177,10 @@ export function setupExitHandler(serverManager, tunnelProcess) {
     if (shuttingDown) return;
     shuttingDown = true;
     logger.info(`Stopping 9Remote (${sig})...`);
-    shutdownAll({ serverManager, tunnelProcess });
+    // A service manager restarts with SIGTERM (a crash exits too): leave the tunnel for the
+    // next run to adopt. Ctrl+C and a closed terminal still stop everything.
+    const keepTunnel = keepTunnelOnRestart && (sig === "SIGTERM" || sig === "uncaughtException");
+    shutdownAll({ serverManager, tunnelProcess, keepTunnel });
     logger.info("Server stopped");
   };
 

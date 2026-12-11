@@ -37,7 +37,7 @@ async function start() {
     printHelp();
     return;
   }
-  if (!isChildRespawn) stopRunningInstances();
+  if (!isChildRespawn) stopRunningInstances({ keepTunnel: command === "start" });
 
   if (command === "ui") {
     await startUiMode();

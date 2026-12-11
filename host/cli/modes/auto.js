@@ -5,7 +5,7 @@ import { createLogger } from "../../lib/logger.js";
 const logger = createLogger("mode");
 import { saveState, loadSettings } from "../utils/state.js";
 import { headOf } from "../utils/apiKey.js";
-import { killCloudflared, spawnQuickTunnel } from "../utils/cloudflared.js";
+import { killCloudflared, spawnQuickTunnel, tunnelHasConnections } from "../utils/cloudflared.js";
 import { updateTunnelHealthUrl } from "../utils/tunnelHealth.js";
 import {
   isServerRunning, pushUiState, setStep,
@@ -25,14 +25,15 @@ async function startServerAndTunnel(selectedKey) {
   logger.info("Starting server...");
   await setStep(STEP.PREPARING);
 
-  try { killCloudflared(); await new Promise((r) => setTimeout(r, DELAYS.killCloudflaredMs)); } catch {}
-
   // User-switched off → local-only boot, no Worker attempt at all. Tell the
   // Worker first: a crash while remote was on leaves agentOnline=1, and login
   // would keep handing out this key through the whole grace window.
   const remoteDisabled = loadSettings().remoteEnabled === false;
   let remoteOnline = !remoteDisabled;
-  if (remoteDisabled) await markRemoteOffline(selectedKey);
+  if (remoteDisabled) {
+    try { killCloudflared(); await new Promise((r) => setTimeout(r, DELAYS.killCloudflaredMs)); } catch {}
+    await markRemoteOffline(selectedKey);
+  }
   if (remoteOnline) try {
     const res = await browserFetch(`${WORKER_URL}/api/session/create`, {
       method: "POST",
@@ -81,7 +82,7 @@ async function startServerAndTunnel(selectedKey) {
   if (result) {
     tunnelRef.current = result.child;
     tunnelUrl = result.tunnelUrl;
-    if (!(await waitForTunnelReady(tunnelUrl))) {
+    if (!result.adopted && !(await waitForTunnelReady(tunnelUrl)) && !(await tunnelHasConnections())) {
       logger.warn("Tunnel health check timed out — bg reconnect");
       tunnelRef.current = null;
       tunnelUrl = "";
@@ -125,7 +126,7 @@ export async function autoStartDev() {
   // its READY fallback would mask the STOPPED state the retry button keys off.
   if (remoteOnline) await showConnectionInfo(keyData.key, tunnelUrl);
   else console.log(`⚠ ${loadSettings().remoteEnabled === false ? "Remote is disabled — enable it in Web UI settings" : "Remote not connected — tap \"remote · offline\" in the Web UI to retry"}. Local mode.`);
-  setupExitHandler(serverManager, tunnelRef.current);
+  setupExitHandler(serverManager, tunnelRef.current, { keepTunnelOnRestart: true });
   setupCmdPoller(() => tunnelRef.current, (t) => { tunnelRef.current = t; }, keyData.key);
 
   const startTime = Date.now();

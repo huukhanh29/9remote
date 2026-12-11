@@ -5,7 +5,7 @@ import { createLogger } from "../../lib/logger.js";
 const logger = createLogger("cmd");
 import { readAndClearCmd, loadKey, saveKey, loadState, loadSettings } from "../utils/state.js";
 import { stopTunnelHealthWatchdog, updateTunnelHealthUrl } from "../utils/tunnelHealth.js";
-import { ensureCloudflared, spawnQuickTunnel } from "../utils/cloudflared.js";
+import { ensureCloudflared, spawnQuickTunnel, tunnelHasConnections } from "../utils/cloudflared.js";
 import { updateTrayTooltip } from "../utils/tray.js";
 import { getConsistentMachineId } from "../utils/machineId.js";
 import { generateApiKeyV2, headOf, maskApiKey } from "../utils/apiKey.js";
@@ -137,7 +137,7 @@ async function handleStart(getActiveTunnel, setActiveTunnel, apiKey) {
       setActiveTunnel(result.child);
       tunnelUrl = result.tunnelUrl;
       await setStep(STEP.VERIFYING);
-      if (!(await waitForTunnelReady(tunnelUrl))) {
+      if (!result.adopted && !(await waitForTunnelReady(tunnelUrl)) && !(await tunnelHasConnections())) {
         logger.warn("Tunnel health check timed out — bg reconnect");
         tunnelUrl = "";
         setActiveTunnel(null);

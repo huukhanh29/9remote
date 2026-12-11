@@ -239,6 +239,11 @@ function winRunnerCmdPath() {
 }
 
 function stopWin() {
+  // The CLI first, or it respawns the server. No tree kill: the tunnel and pty daemon stay.
+  try {
+    const script = `Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object { $_.CommandLine -like '*${CLI_DIST.replace(/'/g, "''")}*start*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }`;
+    execSync(`powershell -NoProfile -EncodedCommand ${Buffer.from(script, "utf16le").toString("base64")}`, { stdio: "ignore", windowsHide: true });
+  } catch {}
   try {
     execSync(`for /f "tokens=5" %a in ('netstat -aon ^| findstr :${PORT} ^| findstr LISTENING') do taskkill /F /PID %a`, { stdio: "ignore", windowsHide: true });
   } catch {}

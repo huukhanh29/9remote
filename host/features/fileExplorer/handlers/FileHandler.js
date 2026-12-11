@@ -10,6 +10,12 @@ import { CONTROL_RTC_MAX_BYTES } from "../../../lib/transportConstants.js";
 import { isSensitivePath } from "../pathGuard.js";
 
 function isIgnoredDir(name) { return IGNORED_DIRS.includes(name); }
+export function expandHomePath(p, home = os.homedir()) {
+  if (typeof p !== "string") return p;
+  if (p === "~") return home;
+  if (p.startsWith("~/")) return path.join(home, p.slice(2));
+  return p;
+}
 function isBinaryFile(filename) {
   return BINARY_EXTENSIONS.includes(path.extname(filename).toLowerCase());
 }
@@ -307,6 +313,7 @@ export function setupFileHandlers(socket) {
 
   socket.on("readFile", ({ filePath }, callback) => {
     try {
+      filePath = expandHomePath(filePath);
       if (isSensitivePath(filePath)) return callback({ success: false, error: "Access denied" });
       if (!fs.existsSync(filePath)) return callback({ success: false, error: "File not found" });
       const stat = fs.statSync(filePath);
@@ -324,6 +331,7 @@ export function setupFileHandlers(socket) {
   // so they share one size cap and MIME table. readImage kept as a back-compat alias.
   socket.on("readMedia", async ({ filePath, maxDim }, callback) => {
     try {
+      filePath = expandHomePath(filePath);
       if (isSensitivePath(filePath)) return callback({ success: false, error: "Access denied" });
       if (!fs.existsSync(filePath)) return callback({ success: false, error: "File not found" });
       const stat = fs.statSync(filePath);
@@ -364,6 +372,7 @@ export function setupFileHandlers(socket) {
   // readImage: back-compat alias for callers still on the old event name.
   socket.on("readImage", async ({ filePath }, callback) => {
     try {
+      filePath = expandHomePath(filePath);
       if (isSensitivePath(filePath)) return callback({ success: false, error: "Access denied" });
       if (!fs.existsSync(filePath)) return callback({ success: false, error: "File not found" });
       const stat = fs.statSync(filePath);
@@ -390,6 +399,7 @@ export function setupFileHandlers(socket) {
 
   socket.on("writeFile", ({ filePath, content }, callback) => {
     try {
+      filePath = expandHomePath(filePath);
       if (isSensitivePath(filePath)) return callback({ success: false, error: "Access denied" });
       fs.writeFileSync(filePath, content, "utf-8");
       callback({ success: true });

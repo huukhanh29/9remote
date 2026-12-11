@@ -12,6 +12,35 @@ export const CLAUDE_OAUTH_USAGE_URL = "https://api.anthropic.com/api/oauth/usage
 export const CLAUDE_OAUTH_BETA_HEADER = "oauth-2025-04-20";
 export const CLAUDE_USER_AGENT = "claude-code/2.1.0";
 export const CLAUDE_KEYCHAIN_SERVICE = "Claude Code-credentials";
+export const CLAUDE_PROFILE_DIR_PATTERN = /^\.claude(\d+)$/;
+export const CLAUDE_CLI_USAGE_TIMEOUT_MS = 25_000;
+
+// Antigravity CLI (`agy`) multi-account isolated quota check
+export const AGY_ACCOUNTS_SUBDIR = [".gemini", "agy-accounts"];
+export const AGY_CLI_SUBDIR = [".gemini", "antigravity-cli"];
+export const AGY_ISOLATED_TIMEOUT_MS = 25_000;
+export const AGY_CHECK_CONCURRENCY = 2;
+
+// Claude9 / 9router local gateway
+export const CLAUDE9_DEFAULT_BASE_URL = "http://127.0.0.1:20128";
+export const CLAUDE9_HEALTH_TIMEOUT_MS = 3_000;
+export const CLAUDE9_CONFIG_SUBDIR = [".config", "claude9"];
+export const NINE_ROUTER_DB_SUBDIR = [".9router", "db", "data.sqlite"];
+export const NINE_ROUTER_STATS_DAYS = 7;
+
+// Per-account quota cache
+export const ACCOUNT_QUOTA_TTL_MS = 60_000;
+
+// Antigravity (`agy`) auto-swap & session resume tunables
+export const AGY_SWAP_MIN_REMAINING_PCT = 10;
+export const AGY_SWAP_EXIT_TIMEOUT_MS = 8_000;
+export const AGY_SWAP_SHELL_SETTLE_MS = 450;
+export const AGY_SWAP_ASYNC_DELAY_MS = 1_500;
+export const AGY_SWAP_FALLBACK_CHECK_MS = 12_000;
+export const AGY_SWAP_AUTO_COOLDOWN_MS = 120_000;
+export const AGY_SWAP_RING_MAX_CHARS = 2_048;
+export const AGY_SWAP_DEFAULT_PROMPT =
+  "Phiên trước vừa tự đổi tài khoản agy do sắp/đã hết quota. Tiếp tục làm nốt công việc đang dở ngay phía trên.";
 
 // Codex (ChatGPT plan) — JSON-RPC over `codex app-server`
 export const CODEX_RPC_ARGS = ["-s", "read-only", "-a", "untrusted", "app-server"];

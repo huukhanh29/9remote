@@ -1,6 +1,148 @@
 // Keyboard Handler for Remote Desktop
-import { execFile } from "child_process";
+import { execFile, spawnSync } from "child_process";
 import { REMOTE_CONFIG } from "../REMOTE_CONFIG.js";
+
+// US QWERTY shifted symbols -> unshifted base key for robotjs keyTap(..., ["shift"]).
+// Needed because robotjs typeString on X11 drops MOD_SHIFT for non-alpha symbols
+// (so "@" types "2"), and on macOS CGEventKeyboardSetUnicodeString with keyCode=0
+// can conflict with IMEs like GoNhanh or terminals.
+export const US_SHIFTED_CHAR_MAP = {
+  "!": "1",
+  "@": "2",
+  "#": "3",
+  "$": "4",
+  "%": "5",
+  "^": "6",
+  "&": "7",
+  "*": "8",
+  "(": "9",
+  ")": "0",
+  "_": "-",
+  "+": "=",
+  "{": "[",
+  "}": "]",
+  "|": "\\",
+  ":": ";",
+  "\"": "'",
+  "<": ",",
+  ">": ".",
+  "?": "/",
+  "~": "`"
+};
+
+const KEY_ALIASES = {
+  return: "enter",
+  arrowup: "up",
+  arrowdown: "down",
+  arrowleft: "left",
+  arrowright: "right",
+  esc: "escape",
+  del: "delete",
+  " ": "space"
+};
+
+const IGNORED_KEYS = new Set(["unidentified", "dead", "process", ""]);
+
+export function resolveKeyPressAction(key, modifier = [], platform = process.platform) {
+  if (!key || typeof key !== "string") return null;
+  const lower = key.toLowerCase();
+  if (IGNORED_KEYS.has(lower)) return null;
+
+  const mods = Array.isArray(modifier) ? [...modifier] : [];
+
+  if (key.length === 1) {
+    if (key === " " && mods.length > 0) {
+      return { type: "keyTap", key: "space", modifiers: mods, releaseModifiers: true };
+    }
+    const hard = mods.filter((m) => m !== "shift");
+    if (hard.length > 0) {
+      const shiftedBase = US_SHIFTED_CHAR_MAP[key];
+      const tapKey = shiftedBase || key.toLowerCase();
+      const nextMods = shiftedBase && !mods.includes("shift") ? [...mods, "shift"] : mods;
+      return { type: "keyTap", key: tapKey, modifiers: nextMods, releaseModifiers: true };
+    }
+    if (platform === "linux" || platform === "darwin") {
+      if (US_SHIFTED_CHAR_MAP[key]) {
+        return { type: "keyTap", key: US_SHIFTED_CHAR_MAP[key], modifiers: ["shift"], releaseModifiers: false };
+      }
+      if (key >= "A" && key <= "Z") {
+        return { type: "keyTap", key: key.toLowerCase(), modifiers: ["shift"], releaseModifiers: false };
+      }
+      if (platform === "linux" && key.charCodeAt(0) > 127) {
+        return { type: "unicodePaste", text: key };
+      }
+    }
+    return { type: "typeString", text: key };
+  }
+
+  const normalized = KEY_ALIASES[lower] ?? lower;
+  return { type: "keyTap", key: normalized, modifiers: mods, releaseModifiers: false };
+}
+
+export function splitTypeTextSegments(text, platform = process.platform) {
+  if (!text || typeof text !== "string") return [];
+  if (platform === "win32") return [{ type: "typeString", text }];
+  if (platform === "linux" && /[^\x00-\x7F]/.test(text)) {
+    return [{ type: "unicodePaste", text }];
+  }
+
+  const segments = [];
+  let buf = "";
+  const flush = () => {
+    if (buf) {
+      segments.push({ type: "typeString", text: buf });
+      buf = "";
+    }
+  };
+
+  for (const ch of text) {
+    if (ch === "\n") {
+      flush();
+      segments.push({ type: "keyTap", key: "enter", modifiers: [] });
+    } else if (ch === "\t") {
+      flush();
+      segments.push({ type: "keyTap", key: "tab", modifiers: [] });
+    } else if (US_SHIFTED_CHAR_MAP[ch]) {
+      flush();
+      segments.push({ type: "keyTap", key: US_SHIFTED_CHAR_MAP[ch], modifiers: ["shift"] });
+    } else if (platform === "linux" && ch >= "A" && ch <= "Z") {
+      flush();
+      segments.push({ type: "keyTap", key: ch.toLowerCase(), modifiers: ["shift"] });
+    } else {
+      buf += ch;
+    }
+  }
+  flush();
+  return segments;
+}
+
+function pasteTextViaLinuxClipboard(robot, text) {
+  const res = spawnSync("xclip", ["-selection", "clipboard"], {
+    input: text,
+    encoding: "utf8",
+    timeout: 1500
+  });
+  if (res.status !== 0) {
+    // Fallback if xclip is unavailable
+    robot.typeString(text);
+    return;
+  }
+  robot.keyTap("v", ["control"]);
+}
+
+function executeKeyAction(robot, action) {
+  if (!action) return;
+  if (action.type === "keyTap") {
+    robot.keyTap(action.key, action.modifiers || []);
+    if (action.releaseModifiers && action.modifiers?.length) {
+      for (const m of action.modifiers) robot.keyToggle(m, "up");
+    }
+  } else if (action.type === "unicodePaste") {
+    pasteTextViaLinuxClipboard(robot, action.text);
+  } else if (action.type === "typeString") {
+    robot.typeString(action.text);
+  }
+}
 
 // macOS Spaces switch — AppleScript bypasses macOS synthetic-event filter that blocks robotjs.
 function macSpaceSwitch(combo) {
@@ -20,7 +162,37 @@ export class KeyboardHandler {
     this.resourceManager = resourceManager;
     this.lastKey = null;
     this.lastKeyPress = 0;
-    this.lastTypeText = 0;
+    this._typeQueue = [];
+    this._typing = false;
+  }
+
+  _drainTypeQueue() {
+    if (this._typing) return;
+    const next = this._typeQueue.shift();
+    if (!next) return;
+    this._typing = true;
+    const { socketId, text } = next;
+    setTimeout(() => {
+      try {
+        const segments = splitTypeTextSegments(text, process.platform);
+        for (const seg of segments) executeKeyAction(this.robot, seg);
+        this.resourceManager.updateClientActivity(socketId);
+
+        // Reset idle counter and clear cache for immediate screen update
+        const clientData = this.resourceManager.getClient(socketId);
+        if (clientData) {
+          clientData.idleFrameCount = 0;
+          if (clientData.tileManager) {
+            clientData.tileManager.clearScreenCache();
+          }
+        }
+      } catch (typeError) {
+        console.error("Robot typeString error:", typeError.message);
+      } finally {
+        this._typing = false;
+        if (this._typeQueue.length > 0) this._drainTypeQueue();
+      }
+    }, 10);
   }
 
   setupKeyboardHandlers(socket, requireAuth) {
@@ -37,31 +209,13 @@ export class KeyboardHandler {
 
       try {
         if (!data.key || typeof data.key !== "string") return;
+        const action = resolveKeyPressAction(data.key, data.modifier || [], process.platform);
+        if (!action) return;
 
-        const clientData = this.resourceManager.getClient(socket.id);
-
-        let key = data.key;
-        const modifier = data.modifier || [];
-        if (key.length === 1) {
-          // ctrl/alt/cmd combos (not shift) → keyTap. robotjs keyTap can't produce
-          // uppercase or shifted symbols on its own (throws on "A"/"!"), so a plain
-          // char — even with shift — goes through typeString which types it verbatim.
-          const hard = modifier.filter((m) => m !== "shift");
-          if (hard.length > 0) {
-            robot.keyTap(key.toLowerCase(), modifier);
-            for (const m of modifier) robot.keyToggle(m, "up");
-          } else {
-            robot.typeString(key);
-          }
-        } else {
-          // Normalize common aliases → robotjs key names. All branches MUST pass
-          // `modifier` so combos like Shift+Tab, Ctrl+Enter, Alt+F4 work.
-          const alias = { return: "enter" };
-          const normalized = alias[key.toLowerCase()] ?? key.toLowerCase();
-          robot.keyTap(normalized, modifier);
-        }
+        executeKeyAction(robot, action);
 
         // Reset idle counter to speed up streaming after keypress
+        const clientData = this.resourceManager.getClient(socket.id);
         if (clientData) {
           clientData.idleFrameCount = 0;
         }
@@ -87,10 +241,6 @@ export class KeyboardHandler {
     }));
 
     socket.on("type-text", requireAuth((data) => {
-      const now = Date.now();
-      if (now - this.lastTypeText < REMOTE_CONFIG.throttling.typeTextThrottle) return;
-      this.lastTypeText = now;
-
       try {
         if (!data.text || typeof data.text !== "string") return;
 
@@ -100,24 +250,13 @@ export class KeyboardHandler {
         }
 
         const safeText = text.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, "");
-        const clientData = this.resourceManager.getClient(socket.id);
+        if (!safeText) return;
 
-        setTimeout(() => {
-          try {
-            robot.typeString(safeText);
-            this.resourceManager.updateClientActivity(socket.id);
-
-            // Reset idle counter and clear cache for immediate screen update
-            if (clientData) {
-              clientData.idleFrameCount = 0;
-              if (clientData.tileManager) {
-                clientData.tileManager.clearScreenCache();
-              }
-            }
-          } catch (typeError) {
-            console.error("Robot typeString error:", typeError.message);
-          }
-        }, 10);
+        // Queue instead of dropping fast mobile typing batches
+        if (this._typeQueue.length < 32) {
+          this._typeQueue.push({ socketId: socket.id, text: safeText });
+          this._drainTypeQueue();
+        }
       } catch (error) {
         console.error("Type text error:", error.message);
       }

@@ -137,10 +137,10 @@ export async function setupRemoteHandlers(socket, apiKey) {
   // one, handshake the socket.io original. Stored per client; consumed by TURN
   // credential checks downstream.
   const clientApiKey = socket.data?.auth?.apiKey ?? socket.handshake?.auth?.apiKey;
-  // Multi-monitor is Win + Mac. Win maps input in physical px, Mac in points
-  // (robotjs-mac takes points, matching node-screenshots origin/dims). Linux X11
-  // virtual-desktop coords differ, so it keeps the legacy single-display path.
-  const useMultiMonitor = process.platform === "win32" || process.platform === "darwin";
+  // Multi-monitor is Win + Mac + Linux X11. Win maps input in physical px, Mac
+  // in points, and Linux X11 uses virtual-desktop px matching node-screenshots
+  // monitor origin+dims (MonitorManager falls back cleanly if Monitor.all fails).
+  const useMultiMonitor = process.platform === "win32" || process.platform === "darwin" || process.platform === "linux";
   const monitorManager = useMultiMonitor ? new MonitorManager() : null;
   const activeEntry = monitorManager?.getActive();
   const tileManager = new TileManager(robot, activeEntry ? { monitor: activeEntry.mon } : {});

@@ -41,6 +41,7 @@ import { handleOneTimeKey, handleRegenerate, handleSignalingRetry } from "./api/
 import { handleApprove, handleReject, handlePending, handleApproved, handleRemove, handleDisconnect, handleRejected, handleApproveRejected, handleClearRejected, handleGetAutoApprove, handleSetAutoApprove, handleSetLabel } from "./api/device.js";
 import { handleNotifyPost, handleNotifyGet } from "./api/notify.js";
 import { handleMcpPost } from "./api/mcp.js";
+import { handleAgySwapPost } from "./api/agySwap.js";
 import { handleSleepInhibitGet, handleSleepInhibitPost } from "./api/sleepInhibit.js";
 import { handleRemoteEnabledGet, handleRemoteEnabledPost } from "./api/remote.js";
 import { handleDesktopUnlockGet, handleDesktopUnlockInstall, handleDesktopUnlockType, handleDesktopUnlockUninstall } from "./api/desktopUnlock.js";
@@ -136,6 +137,28 @@ function serveStatic(res, filePath, { frameable = false } = {}) {
         text = text.replaceAll("convertEol:!0", "convertEol:!1");
         changed = true;
       }
+      // AI Quota: a "Switch" button beside "Use & Resume" that only makes the saved agy account the active login
+      // (host event quota:agy:use), with no terminal session needed and nothing resumed.
+      const AGY_USE_ANCHOR = 'children:[r&&"default"!==r&&!e.active&&(0,n.jsxs)("button",{type:"button",disabled:!k||!!S?.swappingTarget,onClick:()=>M(m,r),';
+      if (text.includes(AGY_USE_ANCHOR) && !text.includes('"quota:agy:use"')) {
+        const setNotice = `h(t=>({...t,[m]:{...t[m]||{},swappingTarget:null,swapNotice:NOTICE}}))`;
+        const useBtn = `r&&"default"!==r&&!e.active&&(0,n.jsx)("button",{type:"button",disabled:!!S?.swappingTarget,`
+          + `title:"Make this the active agy login (no session resume)",`
+          + `onClick:async()=>{h(t=>({...t,[m]:{...t[m]||{},swappingTarget:"__use__",swapNotice:null}}));`
+          + `try{let x=await iL(m,"quota:agy:use",{targetAccount:r},3e4);`
+          + setNotice.replace("NOTICE", `{ok:!!x?.success,text:x?.success?"Switched to "+(x.to||r):x?.error||"Switch failed"}`)
+          + `;x?.success&&N(m)}catch(x){`
+          + setNotice.replace("NOTICE", `{ok:!1,text:x?.message||"Switch failed"}`)
+          + `}},className:"inline-flex items-center px-2 py-1 text-[11px] font-medium rounded-[7px] bg-surface-3 hover:bg-brand-500 hover:text-white text-text border border-border-subtle disabled:opacity-50 transition-colors",children:"Switch"}),`;
+        text = text.replace(AGY_USE_ANCHOR, AGY_USE_ANCHOR.replace("children:[", `children:[${useBtn}`));
+        changed = true;
+      }
+      // Claude Code re-sends its mouse-mode sequences on redraw; every re-send fires onProtocolChange ->
+      // SelectionService.disable(), which cleared a forced selection mid-drag. Clear only on enabled -> disabled.
+      if (text.includes("disable(){this.clearSelection(),this._enabled=!1}")) {
+        text = text.replace("disable(){this.clearSelection(),this._enabled=!1}", "disable(){this._enabled&&this.clearSelection(),this._enabled=!1}");
+        changed = true;
+      }
       // Keep bracketedPasteMode on by default across term.reset() so pasting into xterm
       // always wraps in \x1b[200~...\x1b[201~ and collapses into [Pasted text #1 +N lines]
       if (text.includes("bracketedPasteMode:!1")) {
@@ -191,7 +214,7 @@ var LIST_RE=/^([-*•❯>$#]\\s+|\\d+[.)]\\s+|[┌┬┐├┼┤└┴┘╭╮
 var PATH_RE=/^(https?:\\/\\/[^\\s]+|~\\/[^\\s]*|\\/[^\\s]+|\\.\\.?\\/[^\\s]*|[a-zA-Z0-9_.-]+\\/[a-zA-Z0-9_./-]*)$/;
 var CONT_RE=/^[a-zA-Z0-9._~:/?#[\\]@!$&'()*+,;=%-]+$/;
 function cleanLine(l){
-  return l.replace(/[ \\t]+$/,"").replace(/^[ \\t]*[│┃┆┊][ \\t]?/,"").replace(/[ \\t]?[│┃┆┊][ \\t]*$/,"");
+  return l.replace(/[ \\t]+$/,"").replace(/^[ \\t]*[│┃┆┊▌▍▎▏▐][ \\t]?/,"").replace(/[ \\t]?[│┃┆┊▌▍▎▏▐][ \\t]*$/,"");
 }
 function unwrap(raw){
   if(typeof raw!=="string"||raw.indexOf("\\n")===-1)return raw;
@@ -299,12 +322,63 @@ function probeXtermSelection(xtermEl){
     return dt.getData("text/plain")||"";
   }catch(e){probing=false;return "";}
 }
+// TUIs that redraw the normal screen (Claude Code spinner/status line) make xterm.js drop the
+// selection before the post-mouseup probe runs, so remember the last non-empty selection while dragging.
+var dragEl=null,dragSel="",dragTimer=null;
+function stopDrag(){if(dragTimer){clearInterval(dragTimer);dragTimer=null;}}
+function sampleDrag(){
+  if(!dragEl)return;
+  var s=probeXtermSelection(dragEl);
+  if(s&&s.trim())dragSel=s;
+}
+// When the app enabled mouse tracking (.enable-mouse-events, e.g. Claude Code), xterm.js sends a drag to the
+// app and never selects. Hold a plain left press: released in place, it is replayed to the app as a normal
+// click (Claude's "Jump to bottom" etc.); moved past 4px, it is replayed as a forced-selection press so the
+// drag selects like in agy. A double click selects a word at once. The wheel still reaches the app.
+// Shift, not Option, even on macOS: xterm's platform check sees the bundler's process polyfill
+// ("title" in process), treats the page as Node and so isMac is false.
+var heldPress=null;
+function replayPress(p,force){
+  p.target.dispatchEvent(new MouseEvent("mousedown",{bubbles:true,cancelable:true,composed:true,view:window,
+    detail:p.detail,screenX:p.screenX,screenY:p.screenY,clientX:p.clientX,clientY:p.clientY,button:0,buttons:1,
+    shiftKey:!!force}));
+}
+document.addEventListener("mousedown",function(e){
+  heldPress=null;
+  if(!e.isTrusted||e.button!==0||e.altKey||e.shiftKey||e.ctrlKey||e.metaKey)return;
+  var x=e.target&&e.target.closest?e.target.closest(".xterm.enable-mouse-events"):null;
+  if(!x||(bar&&bar.contains(e.target)))return;
+  e.stopImmediatePropagation();e.preventDefault();
+  var p={target:e.target,detail:e.detail,screenX:e.screenX,screenY:e.screenY,clientX:e.clientX,clientY:e.clientY};
+  if(e.detail>=2){replayPress(p,true);return;}
+  heldPress=p;
+},true);
+document.addEventListener("mousemove",function(e){
+  if(!heldPress||!e.isTrusted)return;
+  if(!(e.buttons&1)){heldPress=null;return;}
+  if(Math.abs(e.clientX-heldPress.clientX)+Math.abs(e.clientY-heldPress.clientY)<4)return;
+  var p=heldPress;heldPress=null;replayPress(p,true);
+},true);
+document.addEventListener("mouseup",function(e){
+  if(!heldPress||!e.isTrusted)return;
+  var p=heldPress;heldPress=null;replayPress(p,false);
+},true);
+document.addEventListener("mousedown",function(e){
+  if(bar&&bar.contains(e.target))return;
+  stopDrag();dragSel="";
+  dragEl=e.target&&e.target.closest?e.target.closest(".xterm"):null;
+  if(dragEl&&e.button===0)dragTimer=setInterval(sampleDrag,60);
+},true);
 document.addEventListener("mouseup",function(e){
   if(bar&&bar.contains(e.target))return;
   var xtermEl=e.target&&e.target.closest?e.target.closest(".xterm"):null;
+  if(!xtermEl)xtermEl=dragEl;
+  sampleDrag();stopDrag();
+  var heldSel=dragSel;dragEl=null;dragSel="";
   if(!xtermEl){hideBar();return;}
   setTimeout(function(){
     var sel=probeXtermSelection(xtermEl);
+    if(!sel||!sel.trim())sel=heldSel;
     if(!sel||!sel.trim()){hideBar();return;}
     lastSelText=sel;
     var b=ensureBar();
@@ -443,6 +517,7 @@ const ROUTES = [
   { path: "/api/local-token",      method: "GET",  handler: handleLocalToken },
   // MCP: the AI CLI runs on this host, so the endpoint stays localhost-only (+ bearer token)
   { path: MCP.PATH,                method: "POST", handler: handleMcpPost },
+  { path: "/api/agy/swap",         method: "POST", handler: handleAgySwapPost },
   { path: "/api/browser-use",      method: "POST", handler: handleBrowserUsePost },
   { path: "/api/ui/state",         method: "GET",  handler: handleStateGet },
   { path: "/api/ui/state",         method: "POST", handler: handleStatePost },

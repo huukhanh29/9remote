@@ -5,6 +5,32 @@ import { createLogger } from "../../../lib/logger.js";
 
 const log = createLogger("cursorShape");
 
+export function resolveRemotePoint({
+  percentX,
+  percentY,
+  active = null,
+  screenSize = null,
+  platform = process.platform
+}) {
+  // On Linux X11, node-screenshots origin+dims are exact virtual-desktop pixels
+  // (primary may sit at x>0 in dual-monitor layouts, while robot.getScreenSize()
+  // returns the combined bounding box across all monitors). On Win/Mac, keep the
+  // legacy robot.getScreenSize() path on primary so scaled primary stays accurate.
+  if (active && (platform === "linux" || !active.primary)) {
+    const rawX = Math.round((percentX / 100) * active.w + active.x);
+    const rawY = Math.round((percentY / 100) * active.h + active.y);
+    return {
+      x: Math.max(active.x, Math.min(active.x + active.w - 1, rawX)),
+      y: Math.max(active.y, Math.min(active.y + active.h - 1, rawY))
+    };
+  }
+  const d = screenSize || { width: 1, height: 1 };
+  return {
+    x: Math.max(0, Math.min(d.width - 1, Math.round((percentX / 100) * d.width))),
+    y: Math.max(0, Math.min(d.height - 1, Math.round((percentY / 100) * d.height)))
+  };
+}
+
 export class MouseHandler {
   constructor(robot, resourceManager) {
     this.robot = robot;
@@ -17,28 +43,20 @@ export class MouseHandler {
     this.lastShapeEmit = 0;
   }
 
-  // Map client percent (0-100) → host pixel. With a MonitorManager available
-  // (multi-monitor + DPI-aware process), use the active monitor's physical
-  // origin+dims so coords are correct on any display. Otherwise fall back to
-  // the legacy primary logical mapping.
+  // Map client percent (0-100) → host pixel.
   _resolvePoint(socket, percentX, percentY) {
     const clientData = this.resourceManager.getClient(socket.id);
-    const active = clientData?.monitorManager?.getActive();
-    // Off-primary display: node-screenshots origin+dims give the correct rect.
-    // On the primary, keep the legacy robot.getScreenSize() path — that's the
-    // coordinate space robotjs moveMouse uses, so single-monitor + scaled
-    // primary stays accurate (the multi-monitor path is off-by-DPI there).
-    if (active && !active.primary) {
-      return {
-        x: Math.round((percentX / 100) * active.w + active.x),
-        y: Math.round((percentY / 100) * active.h + active.y)
-      };
-    }
-    const d = this.robot.getScreenSize();
-    return {
-      x: Math.max(0, Math.min(d.width - 1, Math.round((percentX / 100) * d.width))),
-      y: Math.max(0, Math.min(d.height - 1, Math.round((percentY / 100) * d.height)))
-    };
+    const active = clientData?.monitorManager?.getActive() || null;
+    const screenSize = (!active || (process.platform !== "linux" && active.primary))
+      ? this.robot.getScreenSize()
+      : null;
+    return resolveRemotePoint({
+      percentX,
+      percentY,
+      active,
+      screenSize,
+      platform: process.platform
+    });
   }
 
   // Sync OS resize-cursor direction to the client. Piggybacks on remote

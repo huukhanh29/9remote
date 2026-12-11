@@ -160,8 +160,8 @@ export const REMOTE_CONFIG = {
       new: ["d", ["control", "command"]]
     },
     linux: {
-      prev: null,
-      next: null,
+      prev: ["left", ["control", "alt"]],
+      next: ["right", ["control", "alt"]],
       new: null
     }
   },

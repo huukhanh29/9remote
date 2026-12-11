@@ -23,6 +23,7 @@ import { touchWorking, touchOutput, startReaper, getStatuses, getStatus, getConv
 import { agentIdFromTitle } from "./agentCatalog.js";
 import { scheduleAutoResume } from "./autoResume.js";
 import { sendTerminalInput } from "./sessionMode.js";
+import { observeAgyPtyOutput } from "../quotaTracker/agySwapper.js";
 import { broadcast, activeProtocols } from "../../transport/broadcast.js";
 import { nextSeq, currentSeq, cacheChunk, clearSession as clearSeqSession } from "./seqStore.js";
 import { AUTO_NAME_DEBOUNCE_MS, OUTPUT_SLICE_BYTES } from "./constants.js";
@@ -396,6 +397,7 @@ export function setupTerminalSocket(io, apiKey) {
       // Buffer. Peers that never announced caps.binOut are downgraded to b64 at
       // the send door (PM), not here: emit-time does not know who is listening.
       let raw = enc === "b64" ? Buffer.from(data, "base64") : Buffer.from(data || "");
+      if (replay !== true) observeAgyPtyOutput(sessionId, raw);
       // Prepend ANSI Mode 20 Reset (\x1b[20l -> convertEol=false in xterm.js) and Bracketed Paste
       // (\x1b[?2004h) on replay or synchronized TUI frames (\x1b[?2026h) so TUI apps like `agy`
       // never get cursor yanked to column 0 or split multi-line pastes into separate submits.

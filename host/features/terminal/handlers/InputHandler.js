@@ -6,6 +6,7 @@ import { resumeCommand } from "../agentHistory.js";
 import { engineFromAgent } from "../conversationModes.js";
 import { RESIZE_MIN_COLS, RESIZE_MIN_ROWS, RESIZE_MAX_COLS, RESIZE_MAX_ROWS, RESIZE_SHRINK_SETTLE_MS } from "../constants.js";
 import { setClipboardFromFile } from "../../../lib/clipboardSystem.js";
+import { findAgyPidUnderShell } from "../../quotaTracker/agySwapper.js";
 import fs from "fs";
 import path from "path";
 
@@ -184,6 +185,25 @@ function applyResize(sessions, sessionId, cols, rows, forceSigwinch = false) {
   }
 }
 
+export function shouldUseClipboardPasteKey({
+  isImage,
+  activeAgent = null,
+  foregroundProcess = "",
+  hasAgyChild = false,
+  hasSshChild = false,
+  platform = process.platform,
+  env = process.env
+} = {}) {
+  if (!isImage) return false;
+  if (hasAgyChild || hasSshChild) return false;
+  const ag = String(activeAgent || "").toLowerCase();
+  if (ag === "antigravity" || ag === "agy") return false;
+  const fg = String(foregroundProcess || "").toLowerCase();
+  if (fg === "agy" || fg.includes("antigravity") || fg === "ssh") return false;
+  if (platform === "linux" && !env?.DISPLAY && !env?.WAYLAND_DISPLAY) return false;
+  return true;
+}
+
 export function setupInputHandlers(socket, sessions) {
   // cb is optional: per-keystroke passthrough never passes one; composed sends from the
   // mobile input box do, so a dead carrier can surface as "not sent" instead of a swallow.
@@ -340,17 +360,28 @@ export function setupInputHandlers(socket, sessions) {
       const filePath = path.join(UPLOAD_DIR, `${Date.now()}_${safeFilename}`);
       fs.writeFileSync(filePath, Buffer.from(content, "base64"));
       const isImage = typeof type === "string" && type.startsWith("image/");
-      // Detect whether this terminal is running `agy` (Antigravity CLI): unlike Claude Code,
-      // `agy` does not read X11/OS image clipboard on Ctrl+V (\x16); it expects the image file path.
-      let activeAgent = session.agent || getSessionAgent(sessionId) || getConversation(sessionId)?.agent || null;
-      if (!activeAgent && session.daemon && daemonClient.isConnected()) {
+      // Detect agy / ssh in this tab (even when launched manually in a shell) so we never send raw \x16
+      // that triggers "Can't read your clipboard over SSH" — pass the saved image path instead.
+      const activeAgent = session.agent || getSessionAgent(sessionId) || getConversation(sessionId)?.agent || null;
+      let foregroundProcess = "";
+      let hasAgyChild = false;
+      if (isImage && session.daemon && daemonClient.isConnected()) {
         const live = await daemonClient.listSessions().catch(() => []);
-        const fg = (live.find((s) => s.id === sessionId)?.foregroundProcess || "").toLowerCase();
-        if (fg === "agy" || fg.includes("antigravity")) activeAgent = "antigravity";
+        const match = (live || []).find((s) => s.id === sessionId);
+        foregroundProcess = match?.foregroundProcess || "";
+        if (Number.isInteger(match?.pid)) {
+          hasAgyChild = Boolean(await findAgyPidUnderShell(match.pid));
+        }
       }
-      const isAgy = activeAgent === "antigravity" || activeAgent === "agy";
+      const usePasteKey = shouldUseClipboardPasteKey({
+        isImage,
+        activeAgent,
+        foregroundProcess,
+        hasAgyChild,
+        hasSshChild: foregroundProcess.toLowerCase() === "ssh"
+      });
       let data;
-      if (isImage && !isAgy) {
+      if (usePasteKey) {
         try {
           await setClipboardFromFile(filePath, type);
           data = PASTE_KEY;

@@ -55,3 +55,4 @@ host/test/tunnelSweep.test.mjs
 host/test/workspaceE2E.test.mjs
 host/test/claudeProfileHooks.test.mjs
 host/test/tunnelRetryPolicy.test.mjs
+host/test/quotaAccountRegistry.test.mjs

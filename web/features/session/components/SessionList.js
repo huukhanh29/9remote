@@ -9,12 +9,13 @@ import { useFileBusStore } from "@/shared/stores/fileBusStore";
 import { useNotificationStore } from "@/shared/stores/notificationStore";
 import { useAllSessionStatus } from "@/shared/transport/hostConn";
 import { RemoteTargets, tailOf } from "@/features/terminal/components/TerminalEmptyState";
-import { ArrowRight, KeyRound, QrCode, RefreshCw } from "@/shared/components/ui/Icon";
+import { ArrowRight, KeyRound, QrCode, RefreshCw, Zap } from "@/shared/components/ui/Icon";
 import { vibrate } from "@/shared/utils/vibration";
 import { useI18n } from "@/shared/i18n";
 import { useFleetStore } from "@/shared/stores/fleetStore";
 import HostTree from "@/features/hosts/components/HostTree";
 import AddHostModal from "@/features/hosts/components/AddHostModal";
+import QuotaModal from "@/features/quota/components/QuotaModal";
 import { orderedHostsOf } from "@/features/hosts/lib/fleetTree";
 import { makeFleetActions } from "@/features/hosts/lib/fleetActions";
 import { sessionWorkspaceId } from "@/features/terminal/lib/paneLayout";
@@ -68,6 +69,7 @@ export default function SessionList({
   const [bgTarget, setBgTarget] = useState(null);           // session whose background sheet is open
   const [terminalModal, setTerminalModal] = useState(null); // { workspaceId }
   const [addHostOpen, setAddHostOpen] = useState(false);    // header's add-host door
+  const [quotaOpen, setQuotaOpen] = useState(false);        // multi-account AI quota inspector
   const [reloading, setReloading] = useState(false);        // reload button spins until unload
 
   // Every host root in add order — the current host's tree renders at its own
@@ -163,6 +165,7 @@ export default function SessionList({
             disabled={reloading}
             onClick={async () => { setReloading(true); if (!(await reloadWhenHostReady())) setReloading(false); }}
           />
+          <HeaderButton icon={Zap} label={t("terminal.quotaModalTitle")} onClick={() => { vibrate(); setQuotaOpen(true); }} />
           <HeaderButton icon={KeyRound} label={t("hosts.addHost")} onClick={() => { vibrate(); setAddHostOpen(true); }} />
           {isHostUi && (
             <HeaderButton icon={QrCode} label={t("connection.pairTab")} onClick={() => { vibrate(); pushView({ type: "pair" }); }} />
@@ -284,6 +287,7 @@ export default function SessionList({
       )}
 
       {addHostOpen && <AddHostModal onClose={() => setAddHostOpen(false)} />}
+      {quotaOpen && <QuotaModal onClose={() => setQuotaOpen(false)} />}
     </div>
   );
 }

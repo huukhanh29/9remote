@@ -15,6 +15,28 @@ const AXIS = {
   x: { pos: "clientX", start: "left", size: "width" }
 };
 
+// Compute target slot index symmetrically for variable-width tabs / rows.
+// Compares against each other slot's midpoint, and lets the pointer position
+// itself cross an edge tab's midpoint so dragging a wide tab back over a
+// narrow edge tab (e.g. index 0 at the left window border) never gets stuck.
+export function computeDragTargetIndex(boxes, fromIdx, delta, pointerPos = null) {
+  if (!Array.isArray(boxes) || boxes.length === 0 || fromIdx < 0 || fromIdx >= boxes.length) {
+    return fromIdx;
+  }
+  const self = boxes[fromIdx];
+  const centre = self.start + self.size / 2 + delta;
+  const probe = pointerPos != null
+    ? (delta < 0 ? Math.min(centre, pointerPos) : Math.max(centre, pointerPos))
+    : centre;
+  let next = 0;
+  for (let i = 0; i < boxes.length; i++) {
+    if (i === fromIdx) continue;
+    const mid = boxes[i].start + boxes[i].size / 2;
+    if (probe > mid) next++;
+  }
+  return next;
+}
+
 // onTap(id): a mouse press released on its own slot reorders nothing, so it is a tap on the
 // pressed item — however far the pointer drifted. Selecting here, not in `click`, matters:
 // WebKit sends `click` to the common ancestor when down/up land on different elements, so a
@@ -102,11 +124,7 @@ export function useDragReorder({ axis = "y", threshold = 12, onCommit, onTap }) 
         vibrate();
         setDragId(id);
       }
-      // Slot the dragged item's centre now sits over — the last box it has reached
-      const centre = self.start + self.size / 2 + delta;
-      let next = 0;
-      for (let i = 0; i < boxes.length; i++) if (centre >= boxes[i].start) next = i;
-      toIdx = next;
+      toIdx = computeDragTargetIndex(boxes, fromIdx, delta, ev[a.pos]);
       if (frame) return;
       frame = requestAnimationFrame(() => paint(delta));
     };

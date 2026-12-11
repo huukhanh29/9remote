@@ -396,6 +396,18 @@ export function useAgentBus() {
   }, [busRef, refreshLists]);
 
   const reorderSession = useCallback((orderedIds, callback) => {
+    if (Array.isArray(orderedIds) && orderedIds.length > 1) {
+      setSessions((prev) => {
+        const moving = new Set(orderedIds);
+        const byId = new Map(prev.map((s) => [s.id, s]));
+        const queue = orderedIds.map((id) => byId.get(id)).filter(Boolean);
+        if (queue.length < 2) return prev;
+        let i = 0;
+        const next = prev.map((s) => (moving.has(s.id) ? queue[i++] : s));
+        patchMainHost({ sessions: next });
+        return next;
+      });
+    }
     busRef.current?.emit("reorderSession", { orderedIds }, (result) => { if (result?.success) refreshLists(); callback?.(result); });
   }, [busRef, refreshLists]);
 

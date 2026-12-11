@@ -1,6 +1,6 @@
 "use client";
 
-import { ChevronLeft, HelpCircle, Keyboard, RefreshCw, Hand } from "@/shared/components/ui/Icon";
+import { ChevronLeft, HelpCircle, Keyboard, Monitor, RefreshCw, Hand } from "@/shared/components/ui/Icon";
 import { vibrate } from "@/shared/utils/vibration";
 import { useI18n } from "@/shared/i18n";
 
@@ -28,7 +28,7 @@ function ToolButton({ onClick, title, disabled, className, children }) {
 
 export default function RemoteSidebar({
   streaming, canvasZoom, pointerMode, handMode, keyboardOn, selectionMode,
-  show, onBack, onRefresh, onResetZoom, onTogglePointerMode, onToggleHandMode,
+  show, hostLabel, onSwitchHost, onBack, onRefresh, onResetZoom, onTogglePointerMode, onToggleHandMode,
   onToggleKeyboard, onShowHelp, onToggleSelection
 }) {
   const { t } = useI18n();
@@ -42,6 +42,16 @@ export default function RemoteSidebar({
           className="bg-brand-500/15 hover:bg-brand-500/25 text-brand-400"
         >
           <ChevronLeft size={18} />
+        </ToolButton>
+      )}
+
+      {onSwitchHost && (
+        <ToolButton
+          onClick={onSwitchHost}
+          title={hostLabel ? `${hostLabel} — ${t("remote.title")}` : t("remote.title")}
+          className={NEUTRAL}
+        >
+          <Monitor size={16} />
         </ToolButton>
       )}
 

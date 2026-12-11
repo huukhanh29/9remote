@@ -14,15 +14,22 @@ export const sessionWorkspaceId = (session) => session?.workspaceId ?? session?.
 export function derivePaneLayout({
   sessions, openedSessions, livePanes, mountedWorkspaces, activeWorkspaceId, isDesktop
 }) {
-  const workspaceSessionIds = new Set(
-    sessions.filter(s => sessionWorkspaceId(s) === (activeWorkspaceId ?? null)).map(s => s.id)
-  );
-  const workspaceOpenedSessions = openedSessions.filter(sid => workspaceSessionIds.has(sid));
+  const workspaceSessionOrder = sessions
+    .filter(s => sessionWorkspaceId(s) === (activeWorkspaceId ?? null))
+    .map(s => s.id);
+  const workspaceSessionIds = new Set(workspaceSessionOrder);
+  const openedSet = new Set(openedSessions);
+  // Active workspace panes always follow the header tab order (`sessions`),
+  // never drifting into click/open order when tabs are opened or dragged.
+  const workspaceOpenedSessions = workspaceSessionOrder.filter(sid => openedSet.has(sid));
   const liveSet = new Set([
     ...workspaceOpenedSessions,
-    ...livePanes.filter(sid => openedSessions.includes(sid))
+    ...livePanes.filter(sid => openedSet.has(sid))
   ]);
-  const renderedSessions = openedSessions.filter(sid => liveSet.has(sid));
+  let wsCursor = 0;
+  const renderedSessions = openedSessions
+    .filter(sid => liveSet.has(sid))
+    .map(sid => (workspaceSessionIds.has(sid) ? workspaceOpenedSessions[wsCursor++] : sid));
 
   // A pane mounts only if its workspace has been visited once (the active workspace auto-marks
   // mounted). Desktop keeps panes from other VISITED workspaces mounted (split/LRU); mobile mounts

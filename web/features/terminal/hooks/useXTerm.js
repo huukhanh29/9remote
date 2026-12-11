@@ -9,7 +9,7 @@ import { SearchAddon } from "@xterm/addon-search";
 import { ImageAddon } from "@xterm/addon-image";
 import { THEMES, resolveTerminalTheme } from "@/features/terminal/constants/themes";
 import { termLog } from "@/shared/utils/termLog";
-import { TERMINAL_OPTIONS, RENDERER, ADDONS, isUserTyping, isTerminalReport, MIN_COLS, MIN_ROWS, SETTLE_DEBOUNCE_MS, ORIENTATION_SETTLE_MS, RECOVER_DEBOUNCE_MS, PEEK_TIMEOUT_MS, QUIET_PROBE_AFTER_MS, QUIET_PROBE_POLL_MS, HISTORY_FETCH, applyTerminalBackground, effectiveFontSize } from "@/features/terminal/constants/terminalConfig";
+import { TERMINAL_OPTIONS, RENDERER, ADDONS, isUserTyping, isTerminalReport, MIN_COLS, MIN_ROWS, SETTLE_DEBOUNCE_MS, ORIENTATION_SETTLE_MS, RECOVER_DEBOUNCE_MS, PEEK_TIMEOUT_MS, QUIET_PROBE_AFTER_MS, QUIET_PROBE_POLL_MS, HISTORY_FETCH, MAX_ATTACHMENT_SIZE, CLIPBOARD_ATTACH_TIMEOUT, applyTerminalBackground, effectiveFontSize } from "@/features/terminal/constants/terminalConfig";
 import { resetReconnectState, recoveryBusy } from "@/features/terminal/lib/reconnectState";
 import { createWriteBatcher } from "@/features/terminal/lib/termWriteBatcher";
 import { createGapFetch } from "@/features/terminal/lib/gapFetch";
@@ -18,6 +18,7 @@ import { createJoinSession } from "@/features/terminal/lib/termJoin";
 import { createOutputRouter } from "@/features/terminal/lib/termOutputRouter";
 import { writeChunked } from "@/features/terminal/lib/historyMirror";
 import { unwrapTerminalSelection } from "@/features/terminal/lib/unwrapSelection";
+import { registerTerminalFileLinks } from "@/features/terminal/lib/terminalFileLinks";
 import { useTermTouchGestures } from "@/features/terminal/hooks/useTermTouchGestures";
 import { connForSession } from "@/shared/transport/hostConn";
 import { useFleetStore } from "@/shared/stores/fleetStore";
@@ -31,6 +32,28 @@ const isMacWebKit = () => {
   const isWebKit = /AppleWebKit/i.test(navigator.userAgent) && !/Chrome|Chromium|Edg/i.test(navigator.userAgent);
   return isMac && isWebKit;
 };
+
+const FINE_POINTER_QUERY = "(pointer: fine) and (hover: hover)";
+
+// Keep xterm's hidden textarea from popping the OS soft keyboard on touch devices;
+// MobileKeyboard handles soft typing while physical/Bluetooth keyboards still type via textarea.
+function setupTouchKeyboardGuard(term) {
+  const ta = term?.textarea;
+  if (!ta || typeof window === "undefined" || !window.matchMedia) return () => {};
+  const mq = window.matchMedia(FINE_POINTER_QUERY);
+  const sync = () => {
+    if (mq.matches) {
+      ta.removeAttribute("inputmode");
+      ta.inputMode = "";
+    } else {
+      ta.setAttribute("inputmode", "none");
+      ta.inputMode = "none";
+    }
+  };
+  sync();
+  mq.addEventListener?.("change", sync);
+  return () => mq.removeEventListener?.("change", sync);
+}
 
 // Intercept IME input dropped by xterm on macOS WebKit (e.g. Vietnamese Simple Telex, OpenKey, EVKey)
 function setupMacImeFix(term, container) {
@@ -216,7 +239,7 @@ function setupMacMouseFix(term, container) {
 }
 
 // isVisible: pane is shown; isFocused: receives keyboard input
-export function useXTerm({ bus: propBus, sessionId, theme, terminalTheme, isVisible, isFocused, containerRef, mountDelay = 0, bgKey = "none", onInput, onSelectionMade }) {
+export function useXTerm({ bus: propBus, sessionId, theme, terminalTheme, isVisible, isFocused, containerRef, mountDelay = 0, bgKey = "none", homeDir = "", workspacePath = "", onInput, onSelectionMade, onOpenFile }) {
   // This pane's machine is mid self-update: the agent is (or is about to be)
   // gone, so typed input can only be lost. Read live inside the handler — the
   // pane stays mounted through the restart and must not need a re-render to
@@ -248,6 +271,12 @@ export function useXTerm({ bus: propBus, sessionId, theme, terminalTheme, isVisi
   const fontSizeSetting = useTerminalStore((s) => s.fontSize);
   const onSelectionMadeRef = useRef(onSelectionMade);
   useEffect(() => { onSelectionMadeRef.current = onSelectionMade; }, [onSelectionMade]);
+  const homeDirRef = useRef(homeDir);
+  useEffect(() => { homeDirRef.current = homeDir; }, [homeDir]);
+  const workspacePathRef = useRef(workspacePath);
+  useEffect(() => { workspacePathRef.current = workspacePath; }, [workspacePath]);
+  const onOpenFileRef = useRef(onOpenFile);
+  useEffect(() => { onOpenFileRef.current = onOpenFile; }, [onOpenFile]);
   const awaitingTuiOutputRef = useRef(false);
   const searchAddonRef = useRef(null);
   const [termReady, setTermReady] = useState(false);
@@ -362,8 +391,14 @@ export function useXTerm({ bus: propBus, sessionId, theme, terminalTheme, isVisi
     fitAddonRef.current = fitAddon;
 
     term.open(containerRef.current);
+    const cleanupTouchKbGuard = setupTouchKeyboardGuard(term);
     const cleanupImeFix = setupMacImeFix(term, containerRef.current);
     const cleanupMouseFix = setupMacMouseFix(term, containerRef.current);
+    const linkProvider = registerTerminalFileLinks(term, {
+      getHomeDir: () => homeDirRef.current,
+      getCwd: () => cwdRef.current || workspacePathRef.current,
+      onOpenFile: (filePath, opts) => onOpenFileRef.current?.(filePath, opts)
+    });
 
     // Coalesce high-frequency output bursts into one write per animation frame
     const batcher = createWriteBatcher(term);
@@ -389,8 +424,84 @@ export function useXTerm({ bus: propBus, sessionId, theme, terminalTheme, isVisi
         e.preventDefault();
       }
     };
+
+    const emitClipboardAttach = (file) => new Promise((resolve) => {
+      if (!file || file.size > MAX_ATTACHMENT_SIZE) return resolve(false);
+      const reader = new FileReader();
+      reader.onload = () => {
+        const parts = String(reader.result || "").split(",");
+        const content = parts[1];
+        if (!content) return resolve(false);
+        const isImage = typeof file.type === "string" && file.type.startsWith("image/");
+        const ext = isImage ? (file.type.split("/")[1] || "png").replace(/[^a-z0-9]/gi, "") : "bin";
+        const filename = file.name || `paste_${Date.now()}.${ext}`;
+        let done = false;
+        const finish = (ok) => { if (!done) { done = true; resolve(Boolean(ok)); } };
+        bus.emit("clipboard-attach", { sessionId, filename, type: file.type, content }, (res) => finish(res?.success !== false));
+        setTimeout(() => finish(false), CLIPBOARD_ATTACH_TIMEOUT);
+      };
+      reader.onerror = () => resolve(false);
+      reader.readAsDataURL(file);
+    });
+
+    const uploadPastedFiles = async (files) => {
+      for (const file of files) {
+        await emitClipboardAttach(file);
+      }
+    };
+
+    // Intercept image/file pastes directly inside xterm so Ctrl+V/Cmd+V uploads instead of sending raw \x16.
+    const handlePaste = (e) => {
+      const items = e.clipboardData?.items;
+      if (!items) return;
+      const files = [];
+      for (const it of items) {
+        if (it.kind === "file") {
+          const f = it.getAsFile();
+          if (f) files.push(f);
+        }
+      }
+      if (!files.length) return;
+      e.preventDefault();
+      e.stopPropagation();
+      uploadPastedFiles(files);
+    };
+
+    const isApplePlatform = typeof navigator !== "undefined" && /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent || "");
+    term.attachCustomKeyEventHandler((e) => {
+      if (e.type !== "keydown") return true;
+      const isCtrlV = e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey && e.key.toLowerCase() === "v";
+      if (!isCtrlV) return true;
+      // Linux/Windows: let the browser fire the native paste event (handled by handlePaste for images or xterm for text).
+      if (!isApplePlatform) return false;
+      // macOS: Ctrl+V does not fire a browser paste event, so inspect async clipboard for images before falling back to \x16.
+      if (typeof navigator === "undefined" || !navigator.clipboard?.read) return true;
+      e.preventDefault();
+      navigator.clipboard.read()
+        .then(async (clipItems) => {
+          const files = [];
+          for (const item of clipItems) {
+            const imgType = item.types.find((tp) => tp.startsWith("image/"));
+            if (!imgType) continue;
+            const blob = await item.getType(imgType);
+            const ext = (imgType.split("/")[1] || "png").replace(/[^a-z0-9]/gi, "");
+            files.push(new File([blob], `paste_${Date.now()}.${ext}`, { type: imgType }));
+          }
+          if (files.length) {
+            await uploadPastedFiles(files);
+          } else {
+            bus.emit("input", { sessionId, data: "\x16" });
+          }
+        })
+        .catch(() => {
+          bus.emit("input", { sessionId, data: "\x16" });
+        });
+      return false;
+    });
+
     wheelEl.addEventListener("wheel", handleWheel, { passive: true });
     wheelEl.addEventListener("copy", handleCopy, true);
+    wheelEl.addEventListener("paste", handlePaste, true);
 
     // WebGL renderer (VS Code parity: WebGL → DOM fallback). Loaded after joinSession to avoid a blank screen.
     let webglAddon = null;
@@ -685,10 +796,13 @@ export function useXTerm({ bus: propBus, sessionId, theme, terminalTheme, isVisi
       clearInterval(quietTimer);
       if (webglAddonRef.current) webglAddonRef.current.dispose();
       if (writeBatcherRef.current) writeBatcherRef.current.dispose();
+      cleanupTouchKbGuard();
       cleanupImeFix();
       cleanupMouseFix();
+      linkProvider.dispose();
       wheelEl.removeEventListener("wheel", handleWheel);
       wheelEl.removeEventListener("copy", handleCopy, true);
+      wheelEl.removeEventListener("paste", handlePaste, true);
       fitAddon.dispose();
       term.dispose();
       termRef.current = null;

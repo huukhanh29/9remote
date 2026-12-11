@@ -48,6 +48,7 @@ export default function SelectionActionButton({
           // Prevent focus loss when clicking modal content
           e.stopPropagation();
         }}
+        onTouchStart={(e) => e.stopPropagation()}
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}

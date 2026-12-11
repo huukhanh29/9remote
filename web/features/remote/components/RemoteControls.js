@@ -57,8 +57,12 @@ export default function RemoteControls({
   onTextInputBlur,
   onTextInputKeyDown,
   onDirectInputChange,
+  onDirectCompositionStart,
+  onDirectCompositionEnd,
   onSendText,
   onClose,
+  hostLabel = "",
+  onSwitchHost = null,
   onDesktopSwitch,
   controlsHidden,
   onToggleControlsHidden,
@@ -191,6 +195,12 @@ export default function RemoteControls({
         onChange={(e) => {
           if (keyboardOn) onDirectInputChange?.(e.target.value);
           else onTextInputChange(e.target.value);
+        }}
+        onCompositionStart={() => {
+          if (keyboardOn) onDirectCompositionStart?.();
+        }}
+        onCompositionEnd={(e) => {
+          if (keyboardOn) onDirectCompositionEnd?.(e.data || e.target.value);
         }}
         onKeyDown={onTextInputKeyDown}
         onFocus={onTextInputFocus}
@@ -351,6 +361,16 @@ export default function RemoteControls({
           {onClose && (
             <Btn onClick={() => v(onClose)} title={t("remote.back")} pinned className="landscape:hidden">
               <ChevronLeft size={16} />
+            </Btn>
+          )}
+          {onSwitchHost && (
+            <Btn
+              onClick={() => v(onSwitchHost)}
+              title={hostLabel ? `${hostLabel} — ${t("remote.title")}` : t("remote.title")}
+              className="landscape:hidden max-w-[110px]"
+            >
+              <Monitor size={14} className="shrink-0" />
+              {hostLabel && <span className="truncate text-[11px]">{hostLabel}</span>}
             </Btn>
           )}
           {clipboardNew && clipboardText ? (

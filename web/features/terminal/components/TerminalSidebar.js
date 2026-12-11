@@ -27,6 +27,7 @@ import SessionBackgroundModal from "./SessionBackgroundModal";
 import HostTreeRow from "@/features/hosts/components/HostTreeRow";
 import HostTree from "@/features/hosts/components/HostTree";
 import AddHostModal from "@/features/hosts/components/AddHostModal";
+import QuotaModal from "@/features/quota/components/QuotaModal";
 import IconMenu from "@/shared/components/ui/IconMenu";
 import { orderedHostsOf, activeWsForHost } from "@/features/hosts/lib/fleetTree";
 import { makeFleetActions } from "@/features/hosts/lib/fleetActions";
@@ -85,6 +86,7 @@ function TerminalSidebar({
   const currentKey = useFleetStore((s) => s.currentKey);
   const currentHost = fleetHosts.find((h) => h.key === currentKey);
   const [addHostOpen, setAddHostOpen] = useState(false);
+  const [quotaOpen, setQuotaOpen] = useState(false);
   // Remote-SSH style: every other saved key is a tree root below the current
   // host's tree, fed by its fleet background bus; tapping a session opens a
   // parallel tab on that host's bus.
@@ -240,6 +242,13 @@ function TerminalSidebar({
           <span className="text-[13px] font-semibold text-text truncate">9Remote</span>
         </button>
         <div className="flex items-center gap-0.5 flex-shrink-0">
+          <button
+            onClick={() => { vibrate(); setQuotaOpen(true); }}
+            className="p-1 text-text-muted hover:text-text rounded-[3px] hover:bg-surface-2 transition-colors"
+            title={t("terminal.quotaModalTitle")}
+          >
+            <Zap size={14} />
+          </button>
           {/* Add another machine — kept here in the brand row, not down in the tree. */}
           <button
             onClick={() => { vibrate(); setAddHostOpen(true); }}
@@ -391,6 +400,7 @@ function TerminalSidebar({
 
       {/* Add-host modal, opened from the brand row */}
       {addHostOpen && <AddHostModal onClose={() => setAddHostOpen(false)} />}
+      {quotaOpen && <QuotaModal onClose={() => setQuotaOpen(false)} />}
 
       {/* Right-edge resize handle */}
       <div

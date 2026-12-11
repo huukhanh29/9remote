@@ -51,6 +51,8 @@ function TerminalPane({
   onOpenArtifact,
   onOpenRemote,
   onOpenMobile,
+  homeDir = "",
+  onOpenFile,
 }) {
   const { t } = useI18n();
   const { theme } = useTheme();
@@ -110,8 +112,11 @@ function TerminalPane({
   const { termRef, cwdRef, cwd, termReady, joining, doResize, reload, focus, stopMomentum, historyFetching } = useXTerm({
     bus: activeBus, sessionId, theme, terminalTheme, isVisible, isFocused, containerRef, mountDelay,
     bgKey: bgSrc ? paneBgKey : "none",
+    homeDir,
+    workspacePath,
     onInput: handleClear,
     onSelectionMade: (text, pos) => setSelection({ text: unwrapTerminalSelection(text), x: pos.x, y: pos.y }),
+    onOpenFile,
   });
 
 // Scroll wrapper so the cursor/content stays visible after a viewport shrink (soft KB).

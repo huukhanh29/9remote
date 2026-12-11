@@ -39,6 +39,7 @@ function schedulePersist(get) {
     for (const [key, h] of Object.entries(get().hosts)) {
       out[key] = {
         label: h.label, platform: h.platform, version: h.version,
+        remoteAvailable: !!h.remoteAvailable,
         sessions: h.sessions, workspaces: h.workspaces, statusMap: h.statusMap, lastSeenAt: h.lastSeenAt
       };
     }

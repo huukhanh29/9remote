@@ -15,6 +15,7 @@ import ClipboardModal from "@/features/remote/components/ClipboardModal";
 export default function RemoteShell({
   surface: s, connected = true, clipboard, hasFrame = true, canvasProps, controlsProps,
   Controls = RemoteControls, bottomLayout = false, canvasStyle = null,
+  hostLabel = "", onSwitchHost = null,
   onBack, onRefresh, onClose, onDesktopSwitch, onToggleDebug, debugOn, placeholder, children
 }) {
   const [showHelp, setShowHelp] = useState(false);
@@ -44,6 +45,8 @@ export default function RemoteShell({
             selectionMode={s.selectionMode}
             show={s.show}
             onBack={onBack}
+            hostLabel={hostLabel}
+            onSwitchHost={onSwitchHost}
             onRefresh={refresh}
             onResetZoom={s.resetZoom}
             onTogglePointerMode={s.togglePointerMode}
@@ -124,8 +127,12 @@ export default function RemoteShell({
         onTextInputBlur={s.handleTextInputBlur}
         onTextInputKeyDown={(e) => s.handleModifiedTextInput(e, s.streaming, s.keyboardOn)}
         onDirectInputChange={(value) => s.handleDirectInputChange(value, s.streaming)}
+        onDirectCompositionStart={s.handleDirectCompositionStart}
+        onDirectCompositionEnd={(value) => s.handleDirectCompositionEnd(value, s.streaming)}
         onSendText={s.sendTextInput}
         onClose={onClose}
+        hostLabel={hostLabel}
+        onSwitchHost={onSwitchHost}
         onToggleDebug={onToggleDebug}
         debugOn={debugOn}
         {...controlsProps}

@@ -27,7 +27,10 @@ export default function RemoteHostPicker({ hosts = [], onPick, onClose }) {
           style={{ paddingBottom: "max(0.5rem, var(--safe-bottom))" }}
         >
           {hosts.map((h) => {
-            const subtitle = [PLATFORM_LABEL[h.platform], t("hosts.online")].filter(Boolean).join(" · ");
+            const live = h.status === "online" || h.status === "full";
+            const statusText = live ? t("hosts.online") : h.status === "connecting" ? t("hosts.connecting") : t("hosts.offline");
+            const dotCls = live ? "bg-green-500" : h.status === "connecting" ? "bg-amber-400" : "bg-text-subtle/50";
+            const subtitle = [PLATFORM_LABEL[h.platform], statusText].filter(Boolean).join(" · ");
             return (
               <button
                 key={h.key}
@@ -36,7 +39,7 @@ export default function RemoteHostPicker({ hosts = [], onPick, onClose }) {
               >
                 <span className="relative grid place-items-center w-10 h-10 rounded-xl bg-surface-2 text-text-muted shrink-0">
                   <Monitor size={18} />
-                  <span className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-green-500 ring-2 ring-surface-2" />
+                  <span className={`absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full ${dotCls} ring-2 ring-surface-2`} />
                 </span>
                 <span className="flex-1 min-w-0">
                   <span className="block text-sm font-medium text-text truncate">{h.label || t("agentSwitcher.unnamed")}</span>

@@ -106,8 +106,14 @@ export function useInput(socketEmitFunctions) {
     if (!streaming || !socketEmitFunctions?.emitKeyPress) return;
 
     const raw = event.key;
-    // Skip pure-modifier keys — they only matter as modifiers on the next key.
-    if (raw === "Shift" || raw === "Control" || raw === "Meta" || raw === "Alt") return;
+    // Skip pure-modifier keys and IME composition sentinels — they are not standalone taps.
+    if (
+      !raw ||
+      event.isComposing ||
+      event.keyCode === 229 ||
+      raw === "Shift" || raw === "Control" || raw === "Meta" || raw === "Alt" ||
+      raw === "Unidentified" || raw === "Dead" || raw === "Process"
+    ) return;
 
     // Always preventDefault so the browser doesn't eat Tab/F5/Space/Backspace/arrows.
     // Leave F12 for DevTools access.
@@ -125,8 +131,8 @@ export function useInput(socketEmitFunctions) {
       if (m && !modifiers.includes(m)) modifiers.push(m);
     }
 
-    // Map special keys; single-char keys pass through as-is to preserve case.
-    const key = SPECIAL_KEYS[raw] ?? (raw.length === 1 ? raw : raw.toLowerCase());
+    // Map special keys (both exact and lowercase); single-char keys pass through as-is to preserve case.
+    const key = SPECIAL_KEYS[raw] ?? SPECIAL_KEYS[raw.toLowerCase()] ?? (raw.length === 1 ? raw : raw.toLowerCase());
 
     socketEmitFunctions.emitKeyPress(key, modifiers);
 
@@ -193,10 +199,11 @@ export function useInput(socketEmitFunctions) {
   // a short idle so a burst becomes a single emit.
   const directBufRef = useRef("");
   const directTimerRef = useRef(null);
-  const handleDirectInputChange = useCallback((value, streaming) => {
-    if (!streaming || !value || !socketEmitFunctions?.emitTypeText) return;
+  const directComposingRef = useRef(false);
+
+  const enqueueDirectText = useCallback((value) => {
+    if (!value || !socketEmitFunctions?.emitTypeText) return;
     directBufRef.current += value;
-    setTextInputValue("");
     if (directTimerRef.current) clearTimeout(directTimerRef.current);
     directTimerRef.current = setTimeout(() => {
       const text = directBufRef.current;
@@ -205,6 +212,28 @@ export function useInput(socketEmitFunctions) {
       if (text) socketEmitFunctions.emitTypeText(text);
     }, 150);
   }, [socketEmitFunctions]);
+
+  const handleDirectCompositionStart = useCallback(() => {
+    directComposingRef.current = true;
+  }, []);
+
+  const handleDirectCompositionEnd = useCallback((value, streaming) => {
+    directComposingRef.current = false;
+    setTextInputValue("");
+    if (streaming && value) enqueueDirectText(value);
+  }, [enqueueDirectText]);
+
+  const handleDirectInputChange = useCallback((value, streaming) => {
+    if (!streaming || !socketEmitFunctions?.emitTypeText) return;
+    if (directComposingRef.current) {
+      // Keep IME composition buffer intact until compositionend (Android GBoard / Vietnamese)
+      setTextInputValue(value);
+      return;
+    }
+    if (!value) return;
+    setTextInputValue("");
+    enqueueDirectText(value);
+  }, [socketEmitFunctions, enqueueDirectText]);
 
   // Emit a key with currently active sticky modifiers applied, then clear them.
   const emitKeyWithActiveModifiers = useCallback((key) => {
@@ -299,12 +328,19 @@ export function useInput(socketEmitFunctions) {
     if (isPureModifierKey) return;
 
     // Android IME fallback: GBoard/Samsung keyboard send event.key="Unidentified"
-    // (keyCode=229) for regular character keys. Let onChange handler capture those.
-    if (event.key === "Unidentified" || event.keyCode === 229) return;
+    // (keyCode=229) or composition sentinels ("Dead"/"Process") for IME input.
+    // Let onChange / compositionend capture those.
+    if (
+      event.isComposing ||
+      event.keyCode === 229 ||
+      event.key === "Unidentified" ||
+      event.key === "Dead" ||
+      event.key === "Process"
+    ) return;
 
     const activeModifiers = Object.keys(modifierKeys).filter(key => modifierKeys[key]);
     const hasUIModifiers = activeModifiers.length > 0;
-    const hasKeyboardModifiers = event.ctrlKey || event.metaKey || event.altKey || event.shiftKey;
+    const hasHardKeyboardModifiers = event.ctrlKey || event.metaKey || event.altKey;
 
     // Direct mode: every key goes to host immediately, input value stays empty.
     if (directMode) {
@@ -316,7 +352,8 @@ export function useInput(socketEmitFunctions) {
       if (event.altKey && !modifiers.includes("alt")) modifiers.push("alt");
       if (event.shiftKey && !modifiers.includes("shift")) modifiers.push("shift");
 
-      if (SPECIAL_KEYS[keyToSend]) keyToSend = SPECIAL_KEYS[keyToSend];
+      if (SPECIAL_KEYS[event.key]) keyToSend = SPECIAL_KEYS[event.key];
+      else if (SPECIAL_KEYS[keyToSend]) keyToSend = SPECIAL_KEYS[keyToSend];
       else if (keyToSend === " ") keyToSend = "space";
       else if (event.key.length === 1) keyToSend = event.key; // preserve case
 
@@ -337,8 +374,10 @@ export function useInput(socketEmitFunctions) {
       return;
     }
 
-    const isAlphaNumeric = /^[a-z0-9]$/i.test(event.key);
-    const shouldSendAsCombination = (hasUIModifiers || hasKeyboardModifiers) && (!isAlphaNumeric || hasUIModifiers);
+    // Only intercept real shortcut combos (Ctrl/Cmd/Alt or sticky UI modifiers).
+    // Plain Shift + symbol (e.g. "@" = Shift+2, "!", "?") must stay normal typing
+    // in the text panel instead of firing key-press and clearing buffered text.
+    const shouldSendAsCombination = hasUIModifiers || hasHardKeyboardModifiers;
 
     if (shouldSendAsCombination) {
       event.preventDefault();
@@ -349,15 +388,18 @@ export function useInput(socketEmitFunctions) {
       if (event.altKey && !modifiers.includes("alt")) modifiers.push("alt");
       if (event.shiftKey && !modifiers.includes("shift")) modifiers.push("shift");
 
-      if (SPECIAL_KEYS[keyToSend]) {
+      if (SPECIAL_KEYS[event.key]) {
+        keyToSend = SPECIAL_KEYS[event.key];
+      } else if (SPECIAL_KEYS[keyToSend]) {
         keyToSend = SPECIAL_KEYS[keyToSend];
       } else if (keyToSend === " ") {
         keyToSend = "space";
+      } else if (event.key.length === 1) {
+        keyToSend = event.key;
       }
 
       socketEmitFunctions.emitKeyPress(keyToSend, modifiers);
       setModifierKeys({ ctrl: false, cmd: false, alt: false, shift: false });
-      setTextInputValue("");
     }
   }, [modifierKeys, textInputValue, socketEmitFunctions, addCommand]);
 
@@ -393,6 +435,8 @@ export function useInput(socketEmitFunctions) {
     handleSelection,
     handleModifiedTextInput,
     handleDirectInputChange,
+    handleDirectCompositionStart,
+    handleDirectCompositionEnd,
     emitKeyWithActiveModifiers
   };
 }

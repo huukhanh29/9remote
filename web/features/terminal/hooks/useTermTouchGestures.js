@@ -122,6 +122,8 @@ export function useTermTouchGestures({
     // --- Long-press text selection (mobile) ---
     let longPressTimer = null;
     let selecting = false;
+    let touching = false;
+    let lastLongPressEndAt = 0;
     let selStart = null; // {col, row} absolute buffer coords
     let startX = 0, startY = 0, curX = 0, curY = 0, moved = false;
 
@@ -152,6 +154,14 @@ export function useTermTouchGestures({
       t.select(start, row, end - start + 1);
     };
 
+    const blurActiveTextarea = () => {
+      const active = document.activeElement;
+      if (active instanceof HTMLElement && (active.tagName === "TEXTAREA" || active.tagName === "INPUT")) {
+        active.blur();
+      }
+      termRef.current?.textarea?.blur?.();
+    };
+
     const extendSelection = (cell) => {
       const t = termRef.current;
       if (cell.row === selStart.row) {
@@ -160,11 +170,13 @@ export function useTermTouchGestures({
       } else {
         t.selectLines(Math.min(cell.row, selStart.row), Math.max(cell.row, selStart.row));
       }
+      if (document.activeElement === t.textarea) t.textarea.blur();
     };
 
     const handleTouchStart = (e) => {
       stopMomentum();
       const touch = e.touches[0];
+      touching = true;
       lastY = touch.clientY;
       startX = curX = touch.clientX;
       startY = curY = touch.clientY;
@@ -177,10 +189,14 @@ export function useTermTouchGestures({
       longPressTimer = setTimeout(() => {
         if (moved || !termRef.current) return;
         selecting = true;
+        const ta = termRef.current.textarea;
+        if (ta) ta.readOnly = true;
         vibrate();
         selRect = xtermScreen.getBoundingClientRect();
         selStart = touchToCell(startX, startY);
         selectWordAt(selStart);
+        // Blur AFTER selectWordAt because xterm's select() refocuses its hidden textarea.
+        blurActiveTextarea();
       }, TOUCH_SELECT.longPressMs);
     };
 
@@ -240,11 +256,19 @@ export function useTermTouchGestures({
       lastTime = currentTime;
     };
 
-    const handleTouchEnd = () => {
+    const handleTouchEnd = (e) => {
       clearTimeout(longPressTimer);
+      touching = false;
       selRect = null;
       if (selecting) {
+        // Block synthetic mousedown/click after long-press so xterm won't refocus textarea or clear selection.
+        e.preventDefault();
+        e.stopPropagation();
         selecting = false;
+        lastLongPressEndAt = Date.now();
+        blurActiveTextarea();
+        const ta = termRef.current?.textarea;
+        if (ta) setTimeout(() => { if (!selecting) ta.readOnly = false; }, 400);
         const sel = termRef.current?.getSelection();
         if (sel && sel.trim()) onSelectionMadeRef.current?.(sel, { x: curX, y: curY });
         return;
@@ -253,11 +277,37 @@ export function useTermTouchGestures({
         momentumId = requestAnimationFrame(doMomentum);
       }
     };
+
+    const handleTouchCancel = () => {
+      clearTimeout(longPressTimer);
+      touching = false;
+      selecting = false;
+      selRect = null;
+      const ta = termRef.current?.textarea;
+      if (ta) ta.readOnly = false;
+    };
+
+    const handleContextMenu = (e) => {
+      if (touching || selecting || Date.now() - lastLongPressEndAt < 600) {
+        e.preventDefault();
+      }
+    };
+
+    const ta = termRef.current.textarea;
+    const handleTextareaFocus = () => {
+      // xterm refreshes selection asynchronously via rAF and refocuses its textarea — block it during long-press.
+      if (selecting || Date.now() - lastLongPressEndAt < 500) {
+        ta?.blur();
+      }
+    };
     stopMomentumRef.current = stopMomentum;
 
     xtermScreen.addEventListener("touchstart", handleTouchStart, { passive: true });
     xtermScreen.addEventListener("touchmove", handleTouchMove, { passive: false });
-    xtermScreen.addEventListener("touchend", handleTouchEnd, { passive: true });
+    xtermScreen.addEventListener("touchend", handleTouchEnd, { passive: false });
+    xtermScreen.addEventListener("touchcancel", handleTouchCancel, { passive: true });
+    xtermScreen.addEventListener("contextmenu", handleContextMenu, { passive: false });
+    ta?.addEventListener("focus", handleTextareaFocus);
 
     // Desktop wheel — when scrolled to top, fetch an older history chunk
     const handleWheel = (e) => {
@@ -277,6 +327,10 @@ export function useTermTouchGestures({
       xtermScreen.removeEventListener("touchstart", handleTouchStart);
       xtermScreen.removeEventListener("touchmove", handleTouchMove);
       xtermScreen.removeEventListener("touchend", handleTouchEnd);
+      xtermScreen.removeEventListener("touchcancel", handleTouchCancel);
+      xtermScreen.removeEventListener("contextmenu", handleContextMenu);
+      ta?.removeEventListener("focus", handleTextareaFocus);
+      if (ta) ta.readOnly = false;
       xtermScreen.removeEventListener("wheel", handleWheel);
     };
   }, [termReady, isVisible, termRef, bus, sessionId, onSelectionMadeRef, awaitingTuiOutputRef, maybeFetchHistoryRef, userAtTopRef, stopMomentumRef]);

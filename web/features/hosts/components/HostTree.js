@@ -168,7 +168,7 @@ export default function HostTree({
         collapsed={!open}
         meta={connecting ? <Loader2 size={12} className="animate-spin text-text-subtle" /> : null}
         hostUpdating={!!host.updating}
-        onOpenRemote={online && host.remoteAvailable && onOpenRemoteHost ? () => onOpenRemoteHost(host.key) : null}
+        onOpenRemote={online && (host.remoteAvailable || !host.remoteStatus) && onOpenRemoteHost ? () => onOpenRemoteHost(host.key) : null}
         onOpenMobile={online && host.mobileAvailable && onOpenMobileHost && !host.updating ? () => onOpenMobileHost(host.key) : null}
         onToggleCollapse={expandable ? () => {
           vibrate();

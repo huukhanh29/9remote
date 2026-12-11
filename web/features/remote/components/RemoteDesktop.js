@@ -17,7 +17,7 @@ import { useI18n } from "@/shared/i18n";
 
 export default function RemoteDesktop({
   onClose, busRef, protocolRef, connected, carrier, hostPlatform,
-  hostLabel, remoteStatus = null, otherReadyHosts = [], onOpenHost, canvasStyle = null
+  hostLabel, remoteStatus = null, otherReadyHosts = [], onOpenHost, onSwitchHost = null, canvasStyle = null
 }) {
   const { t } = useI18n();
   const [showConfirmExit, setShowConfirmExit] = useState(false);
@@ -99,6 +99,8 @@ export default function RemoteDesktop({
         hasFrame={tiles.hasFrame}
         onBack={handleClose}
         onClose={handleClose}
+        hostLabel={hostLabel}
+        onSwitchHost={onSwitchHost}
         onRefresh={() => emitRequestScreenWithHashes([])}
         onDesktopSwitch={emitDesktopSwitch}
         onToggleDebug={() => setShowDebug(s => !s)}

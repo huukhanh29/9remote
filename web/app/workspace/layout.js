@@ -819,40 +819,61 @@ export default function WorkspaceLayout({ children }) {
 
   // A live host that cannot serve remote still has to answer the dock: the remote
   // screen becomes the host's own guidance (what is missing + which host is ready).
+  // Only show guidance once the host has actually reported remoteStatus (a fleet
+  // host whose bus is still connecting has remoteStatus=null and should not flash
+  // RemoteUnavailable before serverInfo arrives).
   const remoteTargetRow = remoteHead ? remoteHostRow : mainHost;
   const remoteTargetLive = remoteHead ? rowLive(remoteHostRow) : connected;
-  const remoteGuide = remoteTargetLive && !remoteTargetRow?.remoteAvailable;
+  const remoteGuide = remoteTargetLive && !!remoteTargetRow?.remoteStatus && !remoteTargetRow?.remoteAvailable;
+  const isRemoteCandidate = (h) => {
+    if (!h) return false;
+    if (h.remoteStatus && !h.remoteAvailable) return false;
+    return rowLive(h) || !!h.full;
+  };
   const otherReadyRemoteHosts = useMemo(() => {
-    const live = (h) => h.status === "online" || h.status === "full";
     return Object.values(fleetHostsMap).filter(
-      (h) => h.key !== (remoteHead || currentFleetKey) && live(h) && h.remoteAvailable
+      (h) => h.key !== (remoteHead || currentFleetKey) && isRemoteCandidate(h)
     );
   }, [fleetHostsMap, remoteHead, currentFleetKey]);
 
-  // Hosts the phone dock's Remote tab can land on — the sheet is their list.
-  const remoteReadyHosts = useMemo(
-    () => Object.values(fleetHostsMap).filter((h) => rowLive(h) && h.remoteAvailable),
-    [fleetHostsMap]
-  );
+  // Hosts the Remote picker can land on — includes every saved/live host that has
+  // not explicitly reported remote unavailable (online hosts first). Picking a host
+  // whose bus is not open yet calls ensureHost() so it connects automatically.
+  const remoteReadyHosts = useMemo(() => {
+    const list = Object.values(fleetHostsMap).filter(isRemoteCandidate);
+    return list.sort((a, b) => Number(rowLive(b)) - Number(rowLive(a)));
+  }, [fleetHostsMap]);
+
+  const openRemoteForKey = useCallback((head) => {
+    if (head && head !== currentFleetKey) {
+      useFleetStore.getState().ensureHost(head);
+    }
+    setRemoteHead(head);
+  }, [currentFleetKey]);
 
   const handleOpenRemote = useCallback((head = null) => {
-    setRemoteHead(head);
+    if (!head && remoteReadyHosts.length > 1) {
+      setRemotePicker(true);
+      return;
+    }
+    openRemoteForKey(head);
     pushView({ type: "remote" });
-  }, [pushView]);
+  }, [remoteReadyHosts.length, openRemoteForKey, pushView]);
 
   // Dock tab: one ready host goes straight in, several open the picker, none
   // falls through to the active host's own guidance screen.
   const openRemoteTab = useCallback(() => {
     if (remoteReadyHosts.length > 1) { setRemotePicker(true); return; }
-    setRemoteHead(remoteReadyHosts[0]?.key || null);
+    openRemoteForKey(remoteReadyHosts[0]?.key || null);
     selectTab({ type: "remote" });
-  }, [remoteReadyHosts, selectTab]);
+  }, [remoteReadyHosts, openRemoteForKey, selectTab]);
 
   const pickRemoteHost = useCallback((key) => {
     setRemotePicker(false);
-    setRemoteHead(key);
-    selectTab({ type: "remote" });
-  }, [selectTab]);
+    openRemoteForKey(key);
+    if (isDesktop) pushView({ type: "remote" });
+    else selectTab({ type: "remote" });
+  }, [openRemoteForKey, isDesktop, pushView, selectTab]);
 
   // Opened from a view (terminal/list) remote is a pushed screen, so Back returns to
   // it; opened from the phone's dock it is a tab, so Back leaves to the session list.
@@ -1193,7 +1214,8 @@ export default function WorkspaceLayout({ children }) {
                 hostLabel={remoteTargetRow?.label}
                 remoteStatus={remoteTargetRow?.remoteStatus || null}
                 otherReadyHosts={otherReadyRemoteHosts}
-                onOpenHost={(key) => setRemoteHead(key)}
+                onOpenHost={(key) => openRemoteForKey(key)}
+                onSwitchHost={remoteReadyHosts.length > 1 ? () => setRemotePicker(true) : null}
                 canvasStyle={chatCanvasStyle(theme)}
               />
             ))}
@@ -1222,7 +1244,8 @@ export default function WorkspaceLayout({ children }) {
                 hostLabel={remoteTargetRow?.label}
                 remoteStatus={remoteTargetRow?.remoteStatus || null}
                 otherReadyHosts={otherReadyRemoteHosts}
-                onOpenHost={(key) => setRemoteHead(key)}
+                onOpenHost={(key) => openRemoteForKey(key)}
+                onSwitchHost={remoteReadyHosts.length > 1 ? () => setRemotePicker(true) : null}
               />
             )}
           </div>

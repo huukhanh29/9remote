@@ -179,19 +179,6 @@ function TerminalWorkspace({
   const setRightPanelRoot = useTerminalStore((s) => s.setRightPanelRoot);
   const openRightPanel = useTerminalStore((s) => s.openRightPanel);
   const reorderOpenedSessions = useTerminalStore((s) => s.reorderOpenedSessions);
-  // One drag moves all three views of the same list: sidebar/tabs (server order) and the
-  // panes on screen (local open order).
-  const handleReorderSession = useCallback((orderedIds) => {
-    reorderOpenedSessions(orderedIds);
-    onReorderSession?.(orderedIds);
-  }, [reorderOpenedSessions, onReorderSession]);
-  const handleSelectTab = useCallback((sessionId) => {
-    nav.handleSelectSession(sessionId);
-  }, [nav]);
-  // Agent history is queried over the MAIN bus with the active cwd — for another
-  // host's session that asks the wrong machine. Hide it there until the panel
-  // takes a per-host bus.
-  const activeSessionForeign = !!sessions.find((s) => s.id === activeSessionId)?.hostKey;
   // The header's "+" creates on whichever host owns the active workspace — the
   // host-aware doors come from layout (one implementation for every entry point)
   // — and its modal reads THAT host's agent list and shells.
@@ -202,6 +189,36 @@ function TerminalWorkspace({
   const activeHostStatus = useFleetStore((s) => (activeWsHostKey ? s.hosts[activeWsHostKey]?.status || null : null));
   const fleetHosts = useFleetStore((s) => s.hosts);
   const currentKey = useFleetStore((s) => s.currentKey);
+  // One drag moves all three views of the same list: sidebar/tabs (server order) and the
+  // panes on screen (local open order). Routes foreign-host workspaces to their own bus.
+  const handleReorderSession = useCallback((orderedIds) => {
+    reorderOpenedSessions(orderedIds);
+    if (activeWsHostKey && activeWsHostKey !== currentKey) {
+      const fleet = useFleetStore.getState();
+      const row = fleet.hosts[activeWsHostKey];
+      if (row && Array.isArray(row.sessions)) {
+        const moving = new Set(orderedIds);
+        const byId = new Map(row.sessions.map((s) => [s.id, s]));
+        const queue = orderedIds.map((id) => byId.get(id)).filter(Boolean);
+        if (queue.length >= 2) {
+          let i = 0;
+          fleet._patchHost(activeWsHostKey, {
+            sessions: row.sessions.map((s) => (moving.has(s.id) ? queue[i++] : s))
+          });
+        }
+      }
+      connOf(activeWsHostKey).bus?.emit("reorderSession", { orderedIds }, () => {});
+      return;
+    }
+    onReorderSession?.(orderedIds);
+  }, [reorderOpenedSessions, activeWsHostKey, currentKey, onReorderSession]);
+  const handleSelectTab = useCallback((sessionId) => {
+    nav.handleSelectSession(sessionId);
+  }, [nav]);
+  // Agent history is queried over the MAIN bus with the active cwd — for another
+  // host's session that asks the wrong machine. Hide it there until the panel
+  // takes a per-host bus.
+  const activeSessionForeign = !!sessions.find((s) => s.id === activeSessionId)?.hostKey;
   useEffect(() => {
     if (!activeWsHostKey) return;
     connOf(activeWsHostKey).bus?.emit("getShells", (res) => setForeignShells(res?.shells || []));
@@ -482,7 +499,7 @@ function TerminalWorkspace({
             bgIndex={bgIndex}
             onActivate={nav.handleSelectSession}
             onNewChat={handleNewChat}
-            onOpenRemote={onOpenRemote}
+            onOpenRemote={session?.hostKey && onOpenRemoteHost ? () => onOpenRemoteHost(session.hostKey) : onOpenRemote}
             onOpenMobile={onOpenMobile}
             onOpenArtifact={onOpenArtifact}
           />
@@ -508,8 +525,10 @@ function TerminalWorkspace({
       mountDelay={mountDelayFor(sessionId, isFocused, workspaceIndex)}
       bgIndex={bgIndex}
       onOpenArtifact={onOpenArtifact}
-      onOpenRemote={onOpenRemote}
+      onOpenRemote={session?.hostKey && onOpenRemoteHost ? () => onOpenRemoteHost(session.hostKey) : onOpenRemote}
       onOpenMobile={onOpenMobile}
+      homeDir={session?.hostKey && session.hostKey !== currentKey ? "" : homeDir}
+      onOpenFile={editorPanel?.onOpen}
     />
     );
   };
